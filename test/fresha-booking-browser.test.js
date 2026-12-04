@@ -30,3 +30,13 @@ test('journal-bound detail readback does not depend on the calendar Add control'
  try{await mkdir(join(root,'booking-journal'));await writeFile(join(root,'booking-journal',proposalId+'.json'),JSON.stringify({proposalId,attempted:true,appointmentId:'12345',detailUrl:url,fingerprint:bookingHash({action:request.action,details:request.details,original:request.original})}));const browser=createFreshaBookingBrowser({root,context:{async newPage(){return page;}},verifyBusiness:async()=>true});const r=await browser.run('booking_reconcile',request);assert.equal(r.state,'booking_verified');assert.equal(r.appointmentId,'12345');assert.equal(current,url);assert.equal(closed,true);}finally{await cleanup(root);}
 });
 
+test('retained prepared page cannot authorize changed details and is closed on mismatch',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'nova-booking-browser-')),priorId='fresha_proposal_'+'b'.repeat(40);let current='',closed=false;
+ const original={...q.details,durationMinutes:25,appointmentId:'12345',proposalId:priorId,cancelled:false};
+ const request={...q,action:'cancel',details:{...q.details,durationMinutes:25},original};
+ const url='https://partners.fresha.com/calendar/drawer/view-appointment/98765?location_id=139805&focusedBookingId=12345';
+ const text={async waitFor(){},async isVisible(){return false;}},dialog={filter(){return this;},async waitFor(){},getByText(){return text;},async innerText(){return 'Haircut\n4:00 pm • 25m • Hamood\nor leave empty for walk-ins';},getByRole(role){return role==='checkbox'?{async count(){return 0;}}:text;}};
+ const page={async bringToFront(){},setDefaultTimeout(){},async goto(u){current=u;},url(){return current;},getByRole(role){return role==='dialog'?dialog:text;},async close(){closed=true;}};
+ try{await mkdir(join(root,'booking-journal'));await writeFile(join(root,'booking-journal',priorId+'.json'),JSON.stringify({receipt:original,detailUrl:url}));const browser=createFreshaBookingBrowser({root,context:{async newPage(){return page;}},verifyBusiness:async()=>true,clock:()=>Date.parse('2026-12-04T14:00:00Z')});assert.equal((await browser.run('booking_prepare',request)).state,'booking_prepared');assert.equal(closed,false);const result=await browser.run('booking_commit',{...request,details:{...request.details,time:'4:30 pm'}});assert.equal(result.state,'blocked');assert.equal(result.reason,'prepared_page_binding_expired');assert.equal(closed,true);await assert.rejects(readFile(join(root,'booking-journal',proposalId+'.json')),{code:'ENOENT'});}finally{await cleanup(root);}
+});
+
