@@ -6,6 +6,17 @@ import {ConsoleAccessError} from './console-access.js';
 import {readJsonBody} from '../http/body.js';
 
 const silent={debug(){},info(){},warn(){},error(){}};
+export function safeAuthFailure(status, body) {
+  const code = String(body?.code || body?.error?.code || '');
+  const known = {
+    INVALID_EMAIL_OR_PASSWORD:'The email or password was not accepted. Use your existing Nova Preview password.',
+    EMAIL_NOT_VERIFIED:'Verify your email before signing in.',
+    INVALID_ORIGIN:'This Preview address is not authorised by the sign-in service.',
+    USER_BANNED:'The sign-in service has restricted this account.',
+    TOO_MANY_REQUESTS:'The sign-in service has temporarily limited attempts. Please wait before trying again.',
+  };
+  return {code:known[code]?code:status===429?'AUTH_RATE_LIMITED':status>=500?'AUTH_SERVICE_UNAVAILABLE':'AUTH_REJECTED',error:known[code]||(status===429?'The sign-in service has temporarily limited attempts.':status>=500?'Nova’s sign-in service is temporarily unavailable.':'Sign-in was rejected. No workspace was opened.')};
+}
 function json(res,status,value){res.statusCode=status;res.setHeader('Cache-Control','no-store');res.setHeader('Content-Type','application/json');res.setHeader('X-Content-Type-Options','nosniff');res.end(JSON.stringify(value));}
 export function workspaceActor(session,environment,workspaceId=SYNTHETIC_OWNER_ID) {
   const user=session?.user;
@@ -70,7 +81,9 @@ export function createPreviewAuth({environment,serverFactory=createAuthServer,pr
         json(res,verified?200:403,verified?{ok:true,guestApproval:guestGrant(guestProjectId||null)}:{error:'The verified owner must sign in again to approve public guest conversation.'});return true;
       }
       // Never return the provider's session token, password or raw diagnostics.
-      json(res,response.status,{ok:response.ok,...(!response.ok?{error:response.status===403?'Verify your email code before signing in.':'Sign-in could not be completed. Check your details or retry.'}:{})});
+      let failure;
+      if(!response.ok){let body;try{body=await response.json();}catch{}failure=safeAuthFailure(response.status,body);console.warn('Nova Preview sign-in rejected',{status:response.status,code:failure.code,path:proxyPath});}
+      json(res,response.status,{ok:response.ok,...failure});
     }catch{json(res,503,{error:'Preview sign-in is temporarily unavailable.'});}
     return true;
   }};
