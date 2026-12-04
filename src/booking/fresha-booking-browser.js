@@ -13,7 +13,8 @@ export function hasAppointmentSummary(text,d){return new RegExp(appointmentSumma
 // All writes are journalled BEFORE the UI submission on the existing encrypted
 // profile volume. A lost response never licenses a second click on Save.
 export function createFreshaBookingBrowser({context,root,verifyBusiness,clock=Date.now}){
- const dir=join(root,'booking-journal');let stage='starting';const network=new WeakMap();
+ const dir=join(root,'booking-journal');let stage='starting';const network=new WeakMap(),preparedPages=new Map();
+ function retain(id,fingerprint,p){for(const [key,value] of preparedPages){clearTimeout(value.timer);value.p.close().catch(()=>{});preparedPages.delete(key);}const entry={p,fingerprint,expires:clock()+10*60000};entry.timer=setTimeout(()=>{if(preparedPages.get(id)===entry){preparedPages.delete(id);p.close().catch(()=>{});}},10*60000);entry.timer.unref?.();preparedPages.set(id,entry);}
  function observe(p){if(network.has(p)||!p.on)return;const errors=[],pending=new Map();network.set(p,{errors,pending});const info=r=>{try{return{host:new URL(r.url()).hostname,type:r.resourceType()};}catch{return{type:'unknown'};}};p.on('request',r=>pending.set(r,{...info(r),at:clock()}));p.on('requestfinished',r=>pending.delete(r));p.on('requestfailed',r=>{pending.delete(r);errors.push({...info(r),failure:r.failure()?.errorText?.slice(0,100)});if(errors.length>20)errors.shift();});p.on('response',r=>{if(r.status()>=400){errors.push({...info(r.request()),status:r.status()});if(errors.length>20)errors.shift();}});}
  async function load(id){if(!/^fresha_proposal_[a-f0-9]{40}$/.test(id||''))throw Error('invalid_proposal_id');try{return JSON.parse(await readFile(join(dir,id+'.json'),'utf8'));}catch(e){if(e.code==='ENOENT')return null;throw e;}}
  async function save(id,data){await mkdir(dir,{recursive:true,mode:0o700});const path=join(dir,id+'.json');await writeFile(path+'.tmp',JSON.stringify(data),{mode:0o600});await rename(path+'.tmp',path);}
@@ -102,9 +103,13 @@ export function createFreshaBookingBrowser({context,root,verifyBusiness,clock=Da
   const original=q.original;if(!original?.proposalId)throw Error('original_receipt_required');
   const prior=await load(original.proposalId);if(!prior?.receipt||prior.receipt.appointmentId!==original.appointmentId||prior.receipt.cancelled)throw Error('original_journal_binding_invalid');
   assertSameBooking(original,prior.receipt);
-  if(q.action==='reschedule'){p=await open(q.details.date);await available(p,q.details);}
-  stage='original_readback';const loaded=await details(original,{detailUrl:prior.detailUrl,existingPage:p});p=loaded.p;
-  if(operation==='booking_prepare')return{state:'booking_prepared',proposalId:q.proposalId,action:q.action,...q.details,walkIn:true,notifications:false,customerCreated:false};
+  const held=operation==='booking_commit'?preparedPages.get(q.proposalId):null;
+  if(held){preparedPages.delete(q.proposalId);clearTimeout(held.timer);p=held.p;if(held.fingerprint!==fingerprint||held.expires<=clock())throw Error('prepared_page_binding_expired');}
+  if(q.action==='reschedule'){if(p){const check=await open(q.details.date);try{await available(check,q.details);}finally{await check.close();}}else{p=await open(q.details.date);await available(p,q.details);}}
+  stage='original_readback';let loaded;
+  if(held){await p.bringToFront();const u=origin(p);if(u.searchParams.get('focusedBookingId')!==original.appointmentId||!u.pathname.includes('/view-appointment/'))throw Error('appointment_url_binding_invalid');await validateForm(p,original);loaded={p,detailUrl:p.url()};}
+  else{loaded=await details(original,{detailUrl:prior.detailUrl,existingPage:p});p=loaded.p;}
+  if(operation==='booking_prepare'){retain(q.proposalId,fingerprint,p);p=null;return{state:'booking_prepared',proposalId:q.proposalId,action:q.action,...q.details,walkIn:true,notifications:false,customerCreated:false};}
   j={proposalId:q.proposalId,fingerprint,details:q.details,appointmentId:original.appointmentId,detailUrl:loaded.detailUrl,attempted:true,submittedAt:new Date(clock()).toISOString()};
   if(q.action==='reschedule'){
    // Same-day time changes are the verified provider route. Cross-day form
