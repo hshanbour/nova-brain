@@ -10,15 +10,15 @@ export function readFreshaSelector(snapshot,{team=false}={}){
 }
 export function createFreshaBrowserOperations({context,root,verifyBusiness}){
  const bookings=createFreshaBookingBrowser({context,root,verifyBusiness});
- return{async run(operation,request){let p;try{
+ return{async run(operation,request){let p,stage='business';try{
  if(['booking_prepare','booking_commit','booking_reconcile'].includes(operation))return await bookings.run(operation,request);
  if(!await verifyBusiness())return{state:'blocked',reason:'fresha_reauthentication_required'};
  const date=operation==='availability'?request.date:new Date().toISOString().slice(0,10);
  if(!/^20\d{2}-\d{2}-\d{2}$/.test(date))throw Error('invalid_date');
- p=await context.newPage();await p.goto(origin+'/calendar?date='+date+'&view=day&location_id='+LOCATION+'&calendar_selected_resources=e-working',{waitUntil:'domcontentloaded'});
+ stage='calendar';p=await context.newPage();p.setDefaultTimeout(12000);p.setDefaultNavigationTimeout(30000);await p.goto(origin+'/calendar?date='+date+'&view=day&location_id='+LOCATION+'&calendar_selected_resources=e-working',{waitUntil:'domcontentloaded'});
  const u=new URL(p.url());if(u.origin!==origin||u.searchParams.get('location_id')!==LOCATION)throw Error('wrong_calendar');
- await p.getByRole('button',{name:'Add',exact:true}).click();await p.getByRole('button',{name:'Appointment',exact:true}).click();await p.getByText('View available times',{exact:true}).click();
- const dialog=p.getByRole('dialog').last();await dialog.getByRole('button',{name:'Haircut (no beard trim )',exact:true}).waitFor();
+ stage='add_menu';await p.getByRole('button',{name:'Add',exact:true}).click();stage='appointment_menu';await p.getByRole('button',{name:'Appointment',exact:true}).click();stage='available_times';await p.getByText('View available times',{exact:true}).click();
+ stage='service_selector';const dialog=p.getByRole('dialog').last();await dialog.getByRole('button',{name:'Haircut (no beard trim )',exact:true}).waitFor();
  if(operation==='catalogue'){
  const serviceSnapshot=await dialog.ariaSnapshot();await writeFile(join(root,'service-selector.txt'),serviceSnapshot,{mode:0o600});
  const services=readFreshaSelector(serviceSnapshot);
@@ -27,5 +27,5 @@ export function createFreshaBrowserOperations({context,root,verifyBusiness}){
  if(operation!=='availability')throw Error('unsupported_operation');
  await dialog.getByRole('button',{name:request.service,exact:true}).click();await p.getByRole('button',{name:'Continue',exact:true}).click();await p.getByRole('button',{name:'Any team member',exact:true}).click();await p.getByRole('button',{name:request.barber,exact:true}).click();await p.getByRole('button',{name:date,exact:true}).waitFor({timeout:10000});
  const d=p.getByRole('dialog',{name:'Select a time',exact:true});await d.getByText('Available times',{exact:true}).waitFor();const times=d.getByText(/^\d{1,2}:\d{2}\s*(am|pm)$/i);const empty=d.getByText(/^(?:No available times|No times available|No availability|Fully booked)(?:[.!]?| for .+| on .+)$/i);await times.first().or(empty).first().waitFor({timeout:15000});const observedTimes=(await times.allTextContents()).map(x=>x.trim().replace(/\s+/g,' ').toLowerCase());const emptyVerified=observedTimes.length===0&&await empty.isVisible().catch(()=>false);await writeFile(join(root,'availability-selector.txt'),await d.ariaSnapshot(),{mode:0o600});if(!observedTimes.length&&!emptyVerified)throw Error('availability_not_loaded');return{state:'availability_read',...request,times:observedTimes,emptyVerified};
- }catch(e){if(p&&operation==='availability')await writeFile(join(root,'availability-selector.txt'),await p.getByRole('dialog',{name:'Select a time',exact:true}).ariaSnapshot({timeout:2000}),{mode:0o600}).catch(()=>{});return{state:'blocked',reason:/^[a-z_]+$/.test(e.message)?e.message:'provider_ui_needs_inspection'};}finally{await p?.close().catch(()=>{});}}};
+ }catch(e){if(p&&operation==='availability')await writeFile(join(root,'availability-selector.txt'),await p.getByRole('dialog',{name:'Select a time',exact:true}).ariaSnapshot({timeout:2000}),{mode:0o600}).catch(()=>{});await writeFile(join(root,'last-read-diagnostic.json'),JSON.stringify({operation,stage,at:new Date().toISOString(),error:e.name==='TimeoutError'?'timeout':'selector_or_navigation',onExpectedOrigin:p?new URL(p.url()).origin===origin:false}),{mode:0o600}).catch(()=>{});return{state:'blocked',reason:/^[a-z_]+$/.test(e.message)?e.message:'provider_'+stage+'_needs_inspection'};}finally{await p?.close().catch(()=>{});}}};
 }

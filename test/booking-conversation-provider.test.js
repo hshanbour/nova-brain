@@ -12,3 +12,18 @@ test('customer turn satisfies actual provider contract and queues only an author
  const result=await service.turn({message:'Check tomorrow with Hamood, do not book.',requestId:'provider-contract-test'});
  assert.equal(queued.request.operation,'availability');assert.equal(result.bookingWritten,false);assert.equal(result.jobId,'read-receipt');assert.deepEqual(sent.tools,[]);assert.equal(sent.input.length,1);assert.equal(messages.length,2);assert.equal(activities[0].action,'sharp_cuts_customer_booking_turn');assert.ok(!JSON.stringify(sent).includes('test-owner'));
 });
+
+test('natural owner request prepares an isolated proposal but never confirms it',async()=>{
+ let prepared,confirmed=false;const plan={reply:'Booked!',intent:'create',service:'Haircut',barber:'Hamood',date:'2026-12-05',time:'2:00 pm'};
+ const storage={async getActivity(){return null;},async ensureConversation(x){return x;},async listMessages(){return[];},async appendMessage(){},async appendActivity(){}};
+ const service=createBookingConversation({storage,ownerId:'owner',modelProvider:{async generate(){return{message:JSON.stringify(plan)};}},operations:{async status(){return{catalogue:{services:[{name:'Haircut'}],staff:['Hamood']},jobs:[]};}},bookingWorkflow:{async prepare(input){prepared=input;return{id:'proposal',action:'create',details:input};},async confirm(){confirmed=true;}}});
+ const result=await service.turn({message:'Prepare a walk-in haircut tomorrow at 2 pm with Hamood',testOnly:true,requestId:'isolated-natural-test'});
+ assert.equal(prepared.testOnly,true);assert.equal(result.proposalId,'proposal');assert.equal(result.bookingWritten,false);assert.equal(confirmed,false);assert.match(result.message,/No calendar change has been submitted/);assert.ok(!result.message.includes('Booked!'));
+});
+
+test('unverified channel and cross-contact history are denied before reading storage or invoking model',async()=>{
+ const blocked=new Proxy({},{get(){throw Error('private_dependency_touched');}});
+ const service=createBookingConversation({storage:blocked,modelProvider:blocked,operations:blocked,ownerId:'owner'});
+ await assert.rejects(()=>service.turn({message:'Hello',requestId:'guest-turn-test'},{kind:'whatsapp',contactId:'a'.repeat(64)}),{code:'verified_booking_channel_required'});
+ await assert.rejects(()=>service.turn({message:'Hello',requestId:'guest-turn-test',conversationId:'whatsapp_sharp-cuts-web_'+'b'.repeat(32)},{kind:'whatsapp',channelVerified:true,contactId:'a'.repeat(64)}),{code:'contact_conversation_required'});
+});
