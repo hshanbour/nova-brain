@@ -79,7 +79,13 @@ export async function startFreshaBrowserSession({root,repositoryRoot,chromium,ch
         await check.goto('https://partners.fresha.com/setup',{waitUntil:'domcontentloaded',timeout:45000});
         await check.getByText('Manage settings for SHARP CUTS.',{exact:true}).waitFor({state:'visible',timeout:15000});
         verifiedBusiness=new URL(check.url()).origin==='https://partners.fresha.com';
-      } catch { verifiedBusiness=false; }
+      } catch {
+        verifiedBusiness=false;
+        const current=new URL(check.url());
+        const state={at:new Date().toISOString(),expectedOrigin:current.origin==='https://partners.fresha.com',page:current.pathname.startsWith('/users/login')?'login':current.pathname==='/setup'?'business_settings':'other'};
+        await writeFile(join(dir,'business-check-diagnostic.json'),JSON.stringify(state),{mode:0o600});
+        if(state.expectedOrigin&&state.page==='business_settings'){try{await writeFile(join(dir,'business-check-controls.txt'),await check.locator('body').ariaSnapshot({timeout:2000}),{mode:0o600});}catch{}}
+      }
       finally { await check.close(); }
       return verifiedBusiness;
     }
