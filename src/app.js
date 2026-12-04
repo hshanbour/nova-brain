@@ -1,3 +1,4 @@
+import {createCustomerReminders} from './booking/customer-reminders.js';
 import {createFreshaBookingWorkflow} from './booking/fresha-booking-workflow.js';
 import {createBookingConversation} from './booking/customer-conversation.js';
 import {createFreshaOperations} from './booking/fresha-operations.js';
@@ -210,6 +211,7 @@ export function createApp({
   const freshaOperations=createFreshaOperations({storage,ownerId:OWNER_ID});
   const bookingWorkflow=createFreshaBookingWorkflow({storage,ownerId:OWNER_ID,operations:freshaOperations});
   const bookingConversation=createBookingConversation({storage,ownerId:OWNER_ID,modelProvider,operations:freshaOperations,bookingWorkflow});
+  const customerReminders=createCustomerReminders({storage,ownerId:OWNER_ID,workflow:bookingWorkflow,operations:freshaOperations,modelProvider});
   const controlledOwnerTest=continuity.connected?createControlledOwnerTest({environment,config,storage,ownerId:OWNER_ID}):null;
   const instagramOAuth=createInstagramOAuthService({config,storage,ownerId:OWNER_ID});
   const privateR2=config.socialMedia.r2Configured?createPrivateR2Store(config.socialMedia):null;
@@ -501,6 +503,7 @@ export function createApp({
     freshaOperations,
     bookingConversation,
     bookingWorkflow,
+    customerReminders,
     controlledOwnerTest,
     socialService,
     mediaAutomation,

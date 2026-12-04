@@ -269,6 +269,7 @@ export function createApi({
   freshaOperations,
   bookingConversation,
   bookingWorkflow,
+  customerReminders,
   projectAutomationControls,
   ownerContactPolicy,
   pstnSpeakerEnrollment,
@@ -354,6 +355,13 @@ export function createApi({
           response.setHeader('Cache-Control','no-store');response.setHeader('Referrer-Policy','no-referrer');response.setHeader('Content-Type','text/html; charset=utf-8');response.setHeader('Content-Security-Policy',`default-src 'none'; script-src 'sha256-${createHash('sha256').update(script).digest('base64')}'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'`);
           response.statusCode=200;response.end(`<!doctype html><title>Reconnect Nova Gmail</title><p id="status">Completing your authorised Gmail reconnection…</p><script>${script}</script>`);return;
         }
+        if(pathname==='/api/customer/sharp-cuts/reminder'){
+          response.setHeader('Cache-Control','no-store');response.setHeader('Referrer-Policy','no-referrer');
+          if(!connectedPreview||!customerReminders||request.method!=='POST'||!sameOriginRequest(request)||!request.headers.origin){sendJson(response,403,{error:'Customer review request required.'});return;}
+          const input=await readJsonBody(request,4096);await ready();
+          const result=input.action==='view'?await customerReminders.review(input.token):input.action==='prepared'?await customerReminders.prepared(input.token):input.action==='availabilityResult'?await customerReminders.availability(input.token):input.action==='chat'?await customerReminders.chat(input.token,input.message):input.action==='recover'?await customerReminders.recover(input.token):await customerReminders.action(input.token,input);
+          sendJson(response,200,result);return;
+        }
         if(continuityPreview&&!continuityRouteAllowed(pathname,request.method,{connected:connectedPreview})){sendJson(response,403,{error:'Outbound actions, phone and worker execution are held in this Preview.',code:'preview_action_disabled'});return;}
         if(syntheticPreview&&!syntheticRouteAllowed(pathname,request.method)){
           sendJson(response,403,{error:'This isolated sign-in Preview permits synthetic workspace and memory tests only. External actions, Voice, phone, workers and messaging are disabled.',code:'synthetic_actions_disabled'});return;
@@ -377,7 +385,7 @@ export function createApi({
           if(!connectedPreview||!authorizeConsole||!freshaOperations){sendJson(response,403,{error:'Authenticated original Preview required.'});return;}
           await ready();response.setHeader('Cache-Control','no-store');
           if(request.method==='GET'){sendJson(response,200,await freshaOperations.status());return;}
-          if(request.method==='POST'&&request.headers.origin&&sameOriginRequest(request)){const input=await readJsonBody(request,4096);sendJson(response,200,input.action==='prepareBooking'?await bookingWorkflow.prepare(input):input.action==='reviewBooking'?await bookingWorkflow.review(input.proposalId):input.action==='bookingConfirmation'?await bookingWorkflow.confirmation(input.proposalId):input.action==='confirmBooking'?await bookingWorkflow.confirm(input):input.action==='reconcileBooking'?await bookingWorkflow.reconcile(input.proposalId):input.action==='chat'?await bookingConversation.turn(input):input.action==='pause'?await freshaOperations.pause(input.paused):input.action==='result'?await bookingConversation.result(input.id):await freshaOperations.request(input));return;}
+          if(request.method==='POST'&&request.headers.origin&&sameOriginRequest(request)){const input=await readJsonBody(request,4096);sendJson(response,200,input.action==='issueReminder'?await customerReminders.issue(input):input.action==='prepareBooking'?await bookingWorkflow.prepare(input):input.action==='reviewBooking'?await bookingWorkflow.review(input.proposalId):input.action==='bookingConfirmation'?await bookingWorkflow.confirmation(input.proposalId):input.action==='confirmBooking'?await bookingWorkflow.confirm(input):input.action==='reconcileBooking'?await bookingWorkflow.reconcile(input.proposalId):input.action==='chat'?await bookingConversation.turn(input):input.action==='pause'?await freshaOperations.pause(input.paused):input.action==='result'?await bookingConversation.result(input.id):await freshaOperations.request(input));return;}
           sendJson(response,403,{error:'Same-origin owner request required.'});return;
         }
         if(['/api/admin/worker/fresha-operations/next','/api/admin/worker/fresha-operations/complete','/api/admin/worker/fresha-operations/health'].includes(pathname)&&request.method==='POST'){
