@@ -24,3 +24,12 @@ kill_timeout = "30s"
 
 # Deliberately no [http_service], public IP, autoscaling or second Machine.
 
+
+[checks.executor]
+  type = "http"
+  port = 8080
+  method = "GET"
+  path = "/health"
+  interval = "30s"
+  timeout = "5s"
+  grace_period = "120s"

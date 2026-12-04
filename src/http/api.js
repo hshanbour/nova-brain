@@ -380,9 +380,9 @@ export function createApi({
           if(request.method==='POST'&&request.headers.origin&&sameOriginRequest(request)){const input=await readJsonBody(request,4096);sendJson(response,200,input.action==='prepareBooking'?await bookingWorkflow.prepare(input):input.action==='reviewBooking'?await bookingWorkflow.review(input.proposalId):input.action==='bookingConfirmation'?await bookingWorkflow.confirmation(input.proposalId):input.action==='confirmBooking'?await bookingWorkflow.confirm(input):input.action==='reconcileBooking'?await bookingWorkflow.reconcile(input.proposalId):input.action==='chat'?await bookingConversation.turn(input):input.action==='pause'?await freshaOperations.pause(input.paused):input.action==='result'?await bookingConversation.result(input.id):await freshaOperations.request(input));return;}
           sendJson(response,403,{error:'Same-origin owner request required.'});return;
         }
-        if(['/api/admin/worker/fresha-operations/next','/api/admin/worker/fresha-operations/complete'].includes(pathname)&&request.method==='POST'){
+        if(['/api/admin/worker/fresha-operations/next','/api/admin/worker/fresha-operations/complete','/api/admin/worker/fresha-operations/health'].includes(pathname)&&request.method==='POST'){
           if(!connectedPreview||!freshaOperations){sendJson(response,403,{error:'Original Preview executor only.'});return;}
-          authorizeLocalWorker(request,config.localWorkerToken);await ready();const input=await readJsonBody(request,32768);sendJson(response,200,await freshaOperations[pathname.endsWith('/next')?'next':'complete'](input));return;
+          authorizeLocalWorker(request,config.localWorkerToken);await ready();const input=await readJsonBody(request,32768);sendJson(response,200,await freshaOperations[pathname.endsWith('/next')?'next':pathname.endsWith('/health')?'health':'complete'](input));return;
         }
         if(pathname==='/api/business-automation/sharp-cuts/fresha-connection'){
           if(!connectedPreview||!authorizeConsole||!freshaExecutorJobs){sendJson(response,403,{error:'Authenticated original Preview required.'});return;}

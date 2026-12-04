@@ -1,3 +1,4 @@
+import {createFreshaTelemetry} from './fresha-telemetry.js';
 import {createFreshaBrowserOperations} from './fresha-browser-operations.js';
 import {stat, mkdir, realpath, writeFile, rename, open, readFile, rm} from 'node:fs/promises';
 import {resolve, relative, isAbsolute, join} from 'node:path';
@@ -26,7 +27,7 @@ export function connectionEvidence({url,calendarVisible=false,businessVisible=fa
 }
 
 export async function startFreshaBrowserSession({root,repositoryRoot,chromium,channel='msedge',executablePath,headless=false,localOnly=true}) {
-  const dir=assertDedicatedProfile(root,repositoryRoot);
+  const dir=assertDedicatedProfile(root,repositoryRoot),telemetry=createFreshaTelemetry({root:dir}),startup=Date.now();
   // Bootstrap must establish the OS ACL first; do not create a world-readable
   // profile and fix permissions after cookies have been written.
   const canonical=await realpath(dir);
@@ -52,9 +53,11 @@ export async function startFreshaBrowserSession({root,repositoryRoot,chromium,ch
       // credential export, traces or screen recordings.
       chromiumSandbox:true,args:['--disable-background-networking','--disable-sync'],
     });
+    telemetry.timing('browser_launch',Date.now()-startup);
     const page=context.pages()[0]||await context.newPage();
-    await page.goto(FRESHA_CALENDAR,{waitUntil:'domcontentloaded',timeout:60000});
+    const navStarted=Date.now();await page.goto(FRESHA_CALENDAR,{waitUntil:'domcontentloaded',timeout:60000});
     await page.getByRole('textbox',{name:'Email',exact:true}).or(page.getByRole('button',{name:'Add',exact:true})).first().waitFor({state:'visible',timeout:45000});
+    telemetry.timing('startup_calendar',Date.now()-navStarted);
     // Fresh profiles show a modal cookie choice that traps focus. Resolve only
     // that known non-authentication dialog, never MFA/CAPTCHA/account consent.
     let loginInputVerified=false;
@@ -75,12 +78,12 @@ export async function startFreshaBrowserSession({root,repositoryRoot,chromium,ch
     let verifiedBusiness=false,nextBusinessCheck=0;
     async function verifyBusiness(){
       if(Date.now()<nextBusinessCheck)return verifiedBusiness;
-      const check=await context.newPage();
+      const began=Date.now(),check=await context.newPage();
       try {
         await check.goto('https://partners.fresha.com/setup',{waitUntil:'domcontentloaded',timeout:45000});
         await check.getByText('Manage settings for SHARP CUTS.',{exact:true}).waitFor({state:'visible',timeout:15000});
         verifiedBusiness=new URL(check.url()).origin==='https://partners.fresha.com';
-        verifyBusiness.failureReason=null;nextBusinessCheck=Date.now()+30000;
+        verifyBusiness.failureReason=null;nextBusinessCheck=Date.now()+10*60000;
       } catch {
         verifiedBusiness=false;
         const current=new URL(check.url());
@@ -89,7 +92,7 @@ export async function startFreshaBrowserSession({root,repositoryRoot,chromium,ch
         await writeFile(join(dir,'business-check-diagnostic.json'),JSON.stringify(state),{mode:0o600});
         if(state.expectedOrigin&&state.page==='business_settings'){try{await writeFile(join(dir,'business-check-controls.txt'),await check.locator('body').ariaSnapshot({timeout:2000}),{mode:0o600});}catch{}}
       }
-      finally { await check.close(); }
+      finally { telemetry.timing('business_verification',Date.now()-began);await check.close(); }
       return verifiedBusiness;
     }
     if(await page.getByRole('button',{name:'Add',exact:true}).isVisible().catch(()=>false))await verifyBusiness();
@@ -98,6 +101,7 @@ export async function startFreshaBrowserSession({root,repositoryRoot,chromium,ch
       const visible=async locator=>locator.isVisible().catch(()=>false);
       const calendarVisible=await visible(active.getByRole('button',{name:'Add',exact:true}));
       if(calendarVisible&&!verifiedBusiness)await verifyBusiness();
+      if(!calendarVisible&&new URL(active.url()).pathname.startsWith('/users/login')){verifiedBusiness=false;nextBusinessCheck=0;}
       const businessVisible=verifiedBusiness&&isSharpCutsCalendar(active.url());
       const challengeVisible=await visible(active.getByText(/verify you are human|security verification|enter.*verification code/i).first());
       return {...connectionEvidence({url:active.url(),calendarVisible,businessVisible,challengeVisible}),observedAt:new Date().toISOString(),localOnly,workerConnected:false,loginInputVerified};
@@ -129,7 +133,8 @@ export async function startFreshaBrowserSession({root,repositoryRoot,chromium,ch
         return {state:'availability_read_incomplete',stage,writesEnabled:false,observedAt:new Date().toISOString()};
       }
     }
-    const operations=createFreshaBrowserOperations({context,root:dir,verifyBusiness});
-    return{context,page,inspect,saveStatus,verifyBusiness,inspectAvailableTimes,runOperation:operations.run,runControlledTest:async(...args)=>{const revision=(await stat(new URL('./fresha-controlled-test.js',import.meta.url))).mtimeMs;const module=await import('./fresha-controlled-test.js?revision='+revision);return module.createControlledFreshaTest({context,root:dir,verifyBusiness}).run(...args);},async close(){await context.close();await release();}};
+    const operations=createFreshaBrowserOperations({context,root:dir,verifyBusiness,telemetry});
+    telemetry.timing('browser_startup_total',Date.now()-startup);
+    return{context,page,telemetry,inspect,saveStatus,verifyBusiness,inspectAvailableTimes,runOperation:operations.run,runControlledTest:async(...args)=>{const revision=(await stat(new URL('./fresha-controlled-test.js',import.meta.url))).mtimeMs;const module=await import('./fresha-controlled-test.js?revision='+revision);return module.createControlledFreshaTest({context,root:dir,verifyBusiness}).run(...args);},async close(){await context.close();await release();}};
   }catch(error){await context?.close().catch(()=>{});await release();throw error;}
 }
