@@ -103,7 +103,7 @@ export function createFreshaBookingBrowser({context,root,verifyBusiness,clock=Da
    // Same-day time changes are the verified provider route. Cross-day form
    // controls require inspection rather than guessing a date-picker selector.
    if(q.details.date!==original.date||q.details.barber!==original.barber)throw Error('cross_day_or_barber_form_requires_verification');
-   const d=p.getByRole('dialog').last();await d.getByRole('button',{name:original.time,exact:true}).click();const option=p.getByText(q.details.time,{exact:true});if(await option.count()!==1)throw Error('time_option_ambiguous');await option.click();await validateForm(p,q.details);
+   const d=p.getByRole('dialog').last();await d.getByRole('button',{name:original.time,exact:true}).click();const option=p.getByRole('menuitemradio',{name:q.details.time,exact:true});if(await option.count()!==1)throw Error('time_option_ambiguous');await option.click();await validateForm(p,q.details);
    await save(q.proposalId,j);await d.getByRole('button',{name:'Save',exact:true}).click();await d.getByRole('button',{name:'Save',exact:true}).waitFor({state:'hidden'});
   }else{
    await p.getByRole('button',{name:'Options',exact:true}).click();await p.getByRole('menuitem',{name:'Cancel',exact:true}).click();const d=p.getByRole('dialog',{name:'Are you sure you want to cancel?',exact:true});await d.getByText('No fee will be charged',{exact:true}).waitFor();
