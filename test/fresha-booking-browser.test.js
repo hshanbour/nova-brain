@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 import {mkdtemp,readFile,writeFile,mkdir,rm} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {tmpdir} from 'node:os';
-import {createFreshaBookingBrowser,appointmentSummaryPattern} from '../src/booking/fresha-booking-browser.js';
+import {createFreshaBookingBrowser,appointmentSummaryPattern,hasAppointmentSummary} from '../src/booking/fresha-booking-browser.js';
 import {bookingHash} from '../src/booking/fresha-booking-policy.js';
 const proposalId='fresha_proposal_'+'a'.repeat(40);
 const q={proposalId,testOnly:true,action:'create',details:{date:'2026-12-04',time:'4:00 pm',start:'2026-12-04T16:00:00Z',service:'Haircut',barber:'Hamood'},authority:{kind:'isolated_owner_test',expiresAt:'2026-12-04T15:00:00Z'}};
 test('provider preferred-staff label is allowed but wrong time, duration or staff is not',()=>{const re=appointmentSummaryPattern({time:'4:00 pm',durationMinutes:25,barber:'Hamood'});for(const s of ['4:00 pm • 25m • Hamood','4:00 pm • 25m • HamoodPreferred team member'])assert.match(s,re);for(const s of ['4:30 pm • 25m • Hamood','4:00 pm • 20m • Hamood','4:00 pm • 25m • Hamood other','14:00 pm • 25m • Hamood'])assert.doesNotMatch(s,re);});
+test('rendered panel row may contain nested preferred-team text without weakening exact time checks',()=>{const d={time:'4:00 pm',durationMinutes:25,barber:'Hamood'},text='Services\n25m total\nHaircut\n4:00 pm • 25m • Hamood\nPreferred team member\nEdit\nRemove';assert.equal(hasAppointmentSummary(text,d),true);assert.equal(hasAppointmentSummary(text,{...d,time:'4:30 pm'}),false);assert.equal(hasAppointmentSummary(text,{...d,barber:'Ham'}),false);assert.equal(hasAppointmentSummary(text.replace('4:00 pm','14:00 pm'),d),false);});
 async function cleanup(root){if(!resolve(root).startsWith(resolve(tmpdir()))||!root.includes('nova-booking-browser-'))throw Error('unsafe_test_cleanup');await rm(root,{recursive:true,force:true});}
 test('pre-submit failure is blocked with stage evidence even if its snapshot also fails',async()=>{
  const root=await mkdtemp(join(tmpdir(),'nova-booking-browser-'));let saves=0,closed=false;
@@ -24,7 +25,7 @@ test('journal-bound detail readback does not depend on the calendar Add control'
  const root=await mkdtemp(join(tmpdir(),'nova-booking-browser-'));const request={...q,details:{...q.details,durationMinutes:25}};let current='',closed=false;
  const url='https://partners.fresha.com/calendar/drawer/view-appointment/98765?location_id=139805&focusedBookingId=12345';
  const text={async waitFor(){},async isVisible(){return false;}};
- const dialog={last(){return this;},getByText(){return text;},async innerText(){return 'Haircut Hamood 25m or leave empty for walk-ins';},getByRole(role){assert.equal(role,'checkbox');return{async count(){return 0;}};}};
- const page={setDefaultTimeout(){},async goto(u){current=u;},url(){return current;},getByRole(role){assert.equal(role,'dialog','must not ask for Add/Save');return dialog;},async close(){closed=true;}};
+ const dialog={last(){return this;},filter(){return this;},async waitFor(){},getByText(){return text;},async innerText(){return 'Haircut\n4:00 pm • 25m • Hamood\nor leave empty for walk-ins';},getByRole(role){return role==='checkbox'?{async count(){return 0;}}:text;}};
+ const page={setDefaultTimeout(){},async goto(u){current=u;},url(){return current;},getByRole(role,{name}={}){assert.notEqual(name,'Add');assert.notEqual(name,'Save');return role==='dialog'?dialog:text;},async close(){closed=true;}};
  try{await mkdir(join(root,'booking-journal'));await writeFile(join(root,'booking-journal',proposalId+'.json'),JSON.stringify({proposalId,attempted:true,appointmentId:'12345',detailUrl:url,fingerprint:bookingHash({action:request.action,details:request.details,original:request.original})}));const browser=createFreshaBookingBrowser({root,context:{async newPage(){return page;}},verifyBusiness:async()=>true});const r=await browser.run('booking_reconcile',request);assert.equal(r.state,'booking_verified');assert.equal(r.appointmentId,'12345');assert.equal(current,url);assert.equal(closed,true);}finally{await cleanup(root);}
 });
