@@ -32,3 +32,10 @@ test('unverified channel and cross-contact history are denied before reading sto
  await assert.rejects(()=>service.turn({message:'Hello',requestId:'guest-turn-test'},{kind:'whatsapp',contactId:'a'.repeat(64)}),{code:'verified_booking_channel_required'});
  await assert.rejects(()=>service.turn({message:'Hello',requestId:'guest-turn-test',conversationId:'whatsapp_sharp-cuts-web_'+'b'.repeat(32)},{kind:'whatsapp',channelVerified:true,contactId:'a'.repeat(64)}),{code:'contact_conversation_required'});
 });
+
+for(const controlled of [false,true])test('model receives current scoped booking capabilities: '+controlled,async()=>{
+ let context;const storage={async getActivity(){return null;},async ensureConversation(x){return x;},async listMessages(){return[];},async appendMessage(){},async appendActivity(){}};
+ const service=createBookingConversation({storage,ownerId:'owner',operations:{async status(){return{workerFresh:true,paused:false,worker:{localOnly:false,state:'business_visible'},catalogue:{services:[],staff:[]},jobs:[]};}},bookingWorkflow:{},modelProvider:{async generate(input){context=input.systemContext;return{message:JSON.stringify({reply:'How can I help?',intent:'enquiry',time:''})};}}});
+ await service.turn({message:'Can you help me book?',requestId:'scoped-capability-test',testOnly:controlled,ownerCustomerTest:controlled});
+ assert.match(context,/"liveAvailability":true/);assert.ok(context.includes('"create":'+controlled));assert.ok(!context.includes('Customer identity and booking ownership cannot currently be verified'));
+});
