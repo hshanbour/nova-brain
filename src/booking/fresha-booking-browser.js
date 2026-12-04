@@ -15,18 +15,18 @@ export function createFreshaBookingBrowser({context,root,verifyBusiness,clock=Da
  async function load(id){if(!/^fresha_proposal_[a-f0-9]{40}$/.test(id||''))throw Error('invalid_proposal_id');try{return JSON.parse(await readFile(join(dir,id+'.json'),'utf8'));}catch(e){if(e.code==='ENOENT')return null;throw e;}}
  async function save(id,data){await mkdir(dir,{recursive:true,mode:0o700});const path=join(dir,id+'.json');await writeFile(path+'.tmp',JSON.stringify(data),{mode:0o600});await rename(path+'.tmp',path);}
  async function open(date){const p=await context.newPage();p.setDefaultTimeout(15000);await p.goto(calendar(date),{waitUntil:'domcontentloaded'});origin(p);await p.getByRole('button',{name:'Add',exact:true}).waitFor();return p;}
- async function available(p,d,{select=false}={}){
+ async function available(p,d,{select=false}={}){try{
   stage='service_selection';
   await p.getByRole('button',{name:'Add',exact:true}).click();await p.getByRole('button',{name:'Appointment',exact:true}).click();
   const service=p.getByRole('button',{name:d.service,exact:true});await service.or(p.getByText('View available times',{exact:true})).first().waitFor();if(!await service.isVisible())await p.getByText('View available times',{exact:true}).click();
   await service.click();stage='service_continue';await p.getByRole('button',{name:'Continue',exact:true}).click();stage='team_selection';await p.getByRole('button',{name:'Any team member',exact:true}).click();await p.getByRole('button',{name:d.barber,exact:true}).click();stage='date_verification';await verifyFreshaAvailabilityDate(p,d.date);
   const dialog=p.getByRole('dialog',{name:'Select a time',exact:true}).or(p.getByRole('dialog',{name:'New appointment',exact:true})),slots=dialog.getByText(/^\d{1,2}:\d{2}\s*(am|pm)$/i),empty=dialog.getByText(/^(?:No available times|No times available|No availability|Fully booked)(?:[.!]?| for .+| on .+)$/i);
-  stage='available_times';await slots.first().or(empty).first().waitFor();const labels=(await slots.allTextContents()).map(t=>t.trim().replace(/\s+/g,' ').toLowerCase());if(!labels.includes(d.time))throw Error('slot_unavailable_original_unchanged');
+  stage='available_times';await slots.first().or(empty).first().waitFor({timeout:30000});const labels=(await slots.allTextContents()).map(t=>t.trim().replace(/\s+/g,' ').toLowerCase());if(!labels.includes(d.time))throw Error('slot_unavailable_original_unchanged');
   if(!select)return;
   stage='time_selection';let card=dialog.getByText(d.time,{exact:true}),found=false;
   for(let n=0;n<6;n++){card=card.locator('..');if(await card.getByRole('button').count()===1&&await card.getByRole('heading').count()===1){await card.getByRole('button').click();found=true;break;}}
   if(!found)throw Error('time_control_needs_inspection');stage='time_continue';await dialog.getByRole('button',{name:'Continue',exact:true}).click();stage='save_control';await p.getByRole('button',{name:'Save',exact:true}).waitFor();
- }
+ }catch(error){try{if(origin(p).pathname.includes('new-appointment'))await writeFile(join(root,'booking-availability-failure-controls.txt'),await p.getByRole('dialog').last().ariaSnapshot({timeout:2000}),{mode:0o600});}catch{}throw error;} }
  async function validateForm(p,d){origin(p);const dialog=p.getByRole('dialog').last();if(await dialog.getByText('Appointments have a new look',{exact:true}).isVisible())await dialog.getByRole('button',{name:'Dismiss',exact:true}).click();const text=await dialog.innerText();
   if(!text.includes(d.service.trim())||!text.includes(d.barber)||!text.includes(`${d.durationMinutes}m`)||!/or leave empty for walk-ins/i.test(text))throw Error('booking_form_mismatch');
   await dialog.getByText(`${d.time} • ${d.durationMinutes}m • ${d.barber}`,{exact:true}).waitFor();
