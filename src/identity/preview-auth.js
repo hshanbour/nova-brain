@@ -59,7 +59,7 @@ export function createPreviewAuth({environment,serverFactory=createAuthServer,pr
     }
     if(!pathname.startsWith('/api/auth/'))return false;
     const path=pathname.slice('/api/auth/'.length);
-    if(req.method!=='POST'||!['sign-up/email','sign-in/email','sign-out','approve-guest','email-otp/verify-email','email-otp/send-verification-otp'].includes(path)){json(res,404,{error:'Not found'});return true;}
+    if(req.method!=='POST'||!['sign-up/email','sign-in/email','sign-out','approve-guest','email-otp/verify-email','email-otp/send-verification-otp','email-otp/request-password-reset','email-otp/reset-password'].includes(path)){json(res,404,{error:'Not found'});return true;}
     const host=String(req.headers['x-forwarded-host']||req.headers.host||'').split(',')[0].trim();
     const origin=req.headers.origin;
     try{if(!origin||new URL(origin).host!==host)throw new Error();}catch{json(res,403,{error:'Same-origin request required.'});return true;}

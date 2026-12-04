@@ -11,3 +11,13 @@ $('verify').onclick=()=>act('email-otp/verify-email',{email:$('email').value.tri
 $('resend').onclick=()=>act('email-otp/send-verification-otp',{email:$('email').value.trim(),type:'email-verification'});
 $('signout').onclick=()=>act('sign-out',{});
 session().catch(()=>{$('status').textContent='Sign-in service is unavailable. Please retry later.';});
+
+async function recover(path,body){
+ document.querySelectorAll('button').forEach(b=>b.disabled=true);
+ try{const r=await fetch('/api/auth/email-otp/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),d=await r.json();if(!r.ok)throw Error(d.error||'Account recovery is unavailable.');
+ $('status').textContent=path==='request-password-reset'?'Check your account email for the password-reset code. Enter it below, not in chat.':'Password reset completed. Sign in above with your new password.';
+ if(path==='reset-password')for(const id of ['password','newpassword','confirmpassword','resetcode'])$(id).value='';
+ }catch(e){$('status').textContent=e.message;}finally{document.querySelectorAll('button').forEach(b=>b.disabled=false);}
+}
+$('requestreset').onclick=()=>{if($('email').reportValidity())recover('request-password-reset',{email:$('email').value.trim()});};
+$('resetform').onsubmit=e=>{e.preventDefault();if($('newpassword').value!==$('confirmpassword').value){$('status').textContent='The new passwords do not match.';return;}recover('reset-password',{email:$('email').value.trim(),otp:$('resetcode').value.trim(),password:$('newpassword').value});};
