@@ -1,5 +1,6 @@
 import {writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
+import {createFreshaBookingBrowser} from './fresha-booking-browser.js';
 const LOCATION='139805',origin='https://partners.fresha.com';
 export function readFreshaSelector(snapshot,{team=false}={}){
  const blocks=[];let current;
@@ -8,7 +9,9 @@ export function readFreshaSelector(snapshot,{team=false}={}){
  return blocks.flatMap(x=>{const text=x.lines.join('\n'),duration=/\b(\d+)m\b/.exec(text),price=/(from )?£(\d+(?:\.\d+)?)/.exec(text);return duration&&price?[{name:x.name,durationMinutes:Number(duration[1]),priceGbp:Number(price[2]),priceFrom:!!price[1]}]:[];});
 }
 export function createFreshaBrowserOperations({context,root,verifyBusiness}){
+ const bookings=createFreshaBookingBrowser({context,root,verifyBusiness});
  return{async run(operation,request){let p;try{
+ if(['booking_prepare','booking_commit','booking_reconcile'].includes(operation))return await bookings.run(operation,request);
  if(!await verifyBusiness())return{state:'blocked',reason:'fresha_reauthentication_required'};
  const date=operation==='availability'?request.date:new Date().toISOString().slice(0,10);
  if(!/^20\d{2}-\d{2}-\d{2}$/.test(date))throw Error('invalid_date');

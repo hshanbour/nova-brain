@@ -1,0 +1,106 @@
+import {readFile,writeFile,rename,mkdir} from 'node:fs/promises';
+import {join} from 'node:path';
+import {bookingHash,assertSameBooking} from './fresha-booking-policy.js';
+
+const ORIGIN='https://partners.fresha.com',LOCATION='139805';
+const calendar=date=>`${ORIGIN}/calendar?date=${date}&view=day&location_id=${LOCATION}&calendar_selected_resources=e-working`;
+function origin(page){const u=new URL(page.url());if(u.origin!==ORIGIN||!u.pathname.startsWith('/calendar')||u.searchParams.get('location_id')!==LOCATION)throw Error('wrong_calendar_origin');return u;}
+const conflict=text=>/conflict|not available|overlap|double.book/i.test(text);
+// All writes are journalled BEFORE the UI submission on the existing encrypted
+// profile volume. A lost response never licenses a second click on Save.
+export function createFreshaBookingBrowser({context,root,verifyBusiness,clock=Date.now}){
+ const dir=join(root,'booking-journal');
+ async function load(id){if(!/^fresha_proposal_[a-f0-9]{40}$/.test(id||''))throw Error('invalid_proposal_id');try{return JSON.parse(await readFile(join(dir,id+'.json'),'utf8'));}catch(e){if(e.code==='ENOENT')return null;throw e;}}
+ async function save(id,data){await mkdir(dir,{recursive:true,mode:0o700});const path=join(dir,id+'.json');await writeFile(path+'.tmp',JSON.stringify(data),{mode:0o600});await rename(path+'.tmp',path);}
+ async function open(date){const p=await context.newPage();p.setDefaultTimeout(15000);await p.goto(calendar(date),{waitUntil:'domcontentloaded'});origin(p);await p.getByRole('button',{name:'Add',exact:true}).waitFor();return p;}
+ async function available(p,d,{select=false}={}){
+  await p.getByRole('button',{name:'Add',exact:true}).click();await p.getByRole('button',{name:'Appointment',exact:true}).click();await p.getByText('View available times',{exact:true}).click();await p.getByRole('button',{name:d.service,exact:true}).click();await p.getByRole('button',{name:'Continue',exact:true}).click();await p.getByRole('button',{name:'Any team member',exact:true}).click();await p.getByRole('button',{name:d.barber,exact:true}).click();await p.getByRole('button',{name:d.date,exact:true}).waitFor();
+  const dialog=p.getByRole('dialog',{name:'Select a time',exact:true}),slots=dialog.getByText(/^\d{1,2}:\d{2}\s*(am|pm)$/i),empty=dialog.getByText(/^(?:No available times|No times available|No availability|Fully booked)(?:[.!]?| for .+| on .+)$/i);
+  await slots.first().or(empty).first().waitFor();const labels=(await slots.allTextContents()).map(t=>t.trim().replace(/\s+/g,' ').toLowerCase());if(!labels.includes(d.time))throw Error('slot_unavailable_original_unchanged');
+  if(!select)return;
+  let card=dialog.getByText(d.time,{exact:true}),found=false;
+  for(let n=0;n<6;n++){card=card.locator('..');if(await card.getByRole('button').count()===1&&await card.getByRole('heading').count()===1){await card.getByRole('button').click();found=true;break;}}
+  if(!found)throw Error('time_control_needs_inspection');await dialog.getByRole('button',{name:'Continue',exact:true}).click();await p.getByRole('button',{name:'Save',exact:true}).waitFor();
+ }
+ async function validateForm(p,d){origin(p);const dialog=p.getByRole('dialog').last(),text=await dialog.innerText();
+  if(!text.includes(d.service.trim())||!text.includes(d.barber)||!text.includes(`${d.durationMinutes}m`)||!text.includes('Or leave empty for walk-ins'))throw Error('booking_form_mismatch');
+  await dialog.getByText(`${d.time} • ${d.durationMinutes}m • ${d.barber}`,{exact:true}).waitFor();
+  if(conflict(text))throw Error('slot_conflict_original_unchanged');
+  if(await dialog.getByRole('checkbox').count())throw Error('notification_controls_require_inspection');
+  return dialog;
+ }
+ async function details(expected,{cancelled=false,detailUrl=null}={}){
+  if(!/^[0-9]{4,20}$/.test(expected.appointmentId||''))throw Error('appointment_reference_required');
+  const p=await open(expected.date);
+  try{
+   if(cancelled){if(!detailUrl)throw Error('cancelled_detail_reference_missing');const u=new URL(detailUrl);if(u.origin!==ORIGIN||u.searchParams.get('focusedBookingId')!==expected.appointmentId||!u.pathname.includes('/view-appointment/'))throw Error('appointment_url_binding_invalid');await p.goto(detailUrl,{waitUntil:'domcontentloaded'});}
+   else{const card=p.locator(`[id="calendar-event-booking-${expected.appointmentId}"]`);await card.waitFor();const text=await card.innerText();if(!text.includes('Walk-in')||!text.includes(expected.service.trim()))throw Error('appointment_customer_or_service_mismatch');await card.click();}
+   const d=p.getByRole('dialog').last();await d.getByText(`${expected.time} • ${expected.durationMinutes}m • ${expected.barber}`,{exact:true}).waitFor();
+   const u=origin(p);if(u.searchParams.get('focusedBookingId')!==expected.appointmentId||!u.pathname.includes('/view-appointment/'))throw Error('appointment_url_binding_invalid');
+   if(cancelled){await d.getByText('Cancelled',{exact:true}).first().waitFor();await d.getByText('Walk in',{exact:true}).waitFor();}
+   else await validateForm(p,expected);
+   return{p,detailUrl:p.url()};
+  }catch(e){await p.close();throw e;}
+ }
+ async function identify(j){
+  if(j.appointmentId)return j;
+  // A new matching calendar card could belong to a simultaneous staff action.
+  // Never adopt that ID from similarity alone, even if there is one candidate.
+  throw Error('creation_reference_requires_reconciliation');
+ }
+ async function verified(q,j){
+  j=await identify(j);const expected={...q.details,appointmentId:j.appointmentId};
+  const result=await details(expected,{cancelled:q.action==='cancel',detailUrl:j.detailUrl});await result.p.close();
+  const receipt={state:'booking_verified',proposalId:q.proposalId,action:q.action,...q.details,appointmentId:j.appointmentId,cancelled:q.action==='cancel',walkIn:true,customerCreated:false,notifications:false,observedAt:new Date(clock()).toISOString()};
+  await save(q.proposalId,{...j,detailUrl:result.detailUrl,receipt});return receipt;
+ }
+ return{async run(operation,q){let p,j;try{
+  if(q.testOnly!==true||!['create','reschedule','cancel'].includes(q.action))throw Error('customer_write_not_released');
+  if(!await verifyBusiness())throw Error('fresha_reauthentication_required');
+  j=await load(q.proposalId);
+  const fingerprint=bookingHash({action:q.action,details:q.details,original:q.original});
+  if(j&&j.fingerprint!==fingerprint)throw Error('proposal_details_changed');
+  if(operation==='booking_reconcile'){if(!j?.attempted)throw Error('no_provider_submission_recorded');return await verified(q,j);}
+  if(operation==='booking_commit'&&j?.attempted)return await verified(q,j);
+  if(operation==='booking_commit'&&(q.authority?.kind!=='isolated_owner_test'||Date.parse(q.authority.expiresAt)<=clock()))throw Error('booking_authority_expired');
+  if(q.action!=='cancel'&&Date.parse(q.details.start)<clock()+60000)throw Error('booking_time_passed');
+  if(q.action==='create'){
+   p=await open(q.details.date);await p.locator('[id^="calendar-event-booking-"]').first().waitFor();const beforeIds=await p.locator('[id^="calendar-event-booking-"]').evaluateAll(es=>es.map(e=>e.id));
+   // Empty/loading calendars are not a safe baseline for duplicate reconciliation.
+   if(!beforeIds.length)throw Error('calendar_baseline_not_loaded');
+   await available(p,q.details,{select:true});const d=await validateForm(p,q.details);
+   if(operation==='booking_prepare'){
+    // An unsaved walk-in form has no selected customer. Retain its control
+    // structure privately for adapting the client-selection UI, never logs.
+    await writeFile(join(root,'booking-form-controls.txt'),await d.ariaSnapshot(),{mode:0o600});
+    return{state:'booking_prepared',proposalId:q.proposalId,action:q.action,...q.details,walkIn:true,notifications:false,customerCreated:false};
+   }
+   j={proposalId:q.proposalId,fingerprint,details:q.details,beforeIds,attempted:true,submittedAt:new Date(clock()).toISOString()};await save(q.proposalId,j);
+   await d.getByRole('button',{name:'Save',exact:true}).click();await p.waitForURL(u=>!u.pathname.includes('new-appointment'),{timeout:20000}).catch(()=>{});
+   // The URL is accepted only when it binds an exact booking, never an appointment-group ID.
+   const id=new URL(p.url()).searchParams.get('focusedBookingId');if(/^[0-9]{4,20}$/.test(id||'')&&!beforeIds.includes('calendar-event-booking-'+id)){j={...j,appointmentId:id};await save(q.proposalId,j);}
+   return await verified(q,j);
+  }
+  // Changes are permitted only to a newly created, journalled test ID from this
+  // executor. A supplied or pre-existing customer booking can never pass this gate.
+  const original=q.original;if(!original?.proposalId)throw Error('original_receipt_required');
+  const prior=await load(original.proposalId);if(!prior?.receipt||prior.receipt.appointmentId!==original.appointmentId||prior.receipt.cancelled)throw Error('original_journal_binding_invalid');
+  assertSameBooking(original,prior.receipt);
+  if(q.action==='reschedule'){const check=await open(q.details.date);try{await available(check,q.details);}finally{await check.close();}}
+  const loaded=await details(original);p=loaded.p;
+  if(operation==='booking_prepare')return{state:'booking_prepared',proposalId:q.proposalId,action:q.action,...q.details,walkIn:true,notifications:false,customerCreated:false};
+  j={proposalId:q.proposalId,fingerprint,details:q.details,appointmentId:original.appointmentId,detailUrl:loaded.detailUrl,attempted:true,submittedAt:new Date(clock()).toISOString()};
+  if(q.action==='reschedule'){
+   // Same-day time changes are the verified provider route. Cross-day form
+   // controls require inspection rather than guessing a date-picker selector.
+   if(q.details.date!==original.date||q.details.barber!==original.barber)throw Error('cross_day_or_barber_form_requires_verification');
+   const d=p.getByRole('dialog').last();await d.getByRole('button',{name:original.time,exact:true}).click();const option=p.getByText(q.details.time,{exact:true});if(await option.count()!==1)throw Error('time_option_ambiguous');await option.click();await validateForm(p,q.details);
+   await save(q.proposalId,j);await d.getByRole('button',{name:'Save',exact:true}).click();await d.getByRole('button',{name:'Save',exact:true}).waitFor({state:'hidden'});
+  }else{
+   await p.getByRole('button',{name:'Options',exact:true}).click();await p.getByRole('menuitem',{name:'Cancel',exact:true}).click();const d=p.getByRole('dialog',{name:'Are you sure you want to cancel?',exact:true});await d.getByText('No fee will be charged',{exact:true}).waitFor();
+   if(await d.getByRole('checkbox').count()||/notify|notification|send.*email|charge.*fee.*£[1-9]/i.test(await d.innerText()))throw Error('notification_or_fee_requires_inspection');
+   await save(q.proposalId,j);await d.getByRole('button',{name:'Cancel appointment',exact:true}).click();await d.getByRole('button',{name:'Cancel appointment',exact:true}).waitFor({state:'hidden'});
+  }
+  return await verified(q,j);
+ }catch(e){const persisted=q?.proposalId?await load(q.proposalId).catch(()=>null):null;return{state:persisted?.attempted?'uncertain':'blocked',proposalId:q?.proposalId,reason:/^[a-z_]{1,80}$/.test(e.message)?e.message:'provider_ui_needs_inspection'};}finally{await p?.close().catch(()=>{});}}};
+}

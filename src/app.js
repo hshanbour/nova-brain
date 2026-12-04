@@ -1,3 +1,4 @@
+import {createFreshaBookingWorkflow} from './booking/fresha-booking-workflow.js';
 import {createBookingConversation} from './booking/customer-conversation.js';
 import {createFreshaOperations} from './booking/fresha-operations.js';
 import {registerBusinessPreparationTools} from './automation/business-preparation-tools.js';
@@ -207,7 +208,8 @@ export function createApp({
   const sharpCutsWhatsAppService=createSharpCutsWhatsAppCoexistenceService({config,storage,ownerId:OWNER_ID,automationControls:projectAutomationControls,novaTurn:(input)=>agent.run(input),logger});
   const freshaExecutorJobs=createFreshaExecutorJobs({storage,ownerId:OWNER_ID});
   const freshaOperations=createFreshaOperations({storage,ownerId:OWNER_ID});
-  const bookingConversation=createBookingConversation({storage,ownerId:OWNER_ID,modelProvider,operations:freshaOperations});
+  const bookingWorkflow=createFreshaBookingWorkflow({storage,ownerId:OWNER_ID,operations:freshaOperations});
+  const bookingConversation=createBookingConversation({storage,ownerId:OWNER_ID,modelProvider,operations:freshaOperations,bookingWorkflow});
   const controlledOwnerTest=continuity.connected?createControlledOwnerTest({environment,config,storage,ownerId:OWNER_ID}):null;
   const instagramOAuth=createInstagramOAuthService({config,storage,ownerId:OWNER_ID});
   const privateR2=config.socialMedia.r2Configured?createPrivateR2Store(config.socialMedia):null;
@@ -498,6 +500,7 @@ export function createApp({
     freshaExecutorJobs,
     freshaOperations,
     bookingConversation,
+    bookingWorkflow,
     controlledOwnerTest,
     socialService,
     mediaAutomation,

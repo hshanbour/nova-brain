@@ -4,7 +4,7 @@ import {createFreshaExecutorJobs,sanitizeFreshaConnection} from '../src/booking/
 import {createFreshaConnectionWorker} from '../src/booking/fresha-connection-worker.js';
 import {createApi} from '../src/http/api.js';
 import {Readable} from 'node:stream';
-function fixture(){const rows=new Map(),ownerId='test-owner';let now=Date.now();const storage={
+function fixture(){const rows=new Map(),ownerId='test-owner';let now=Date.parse('2026-11-21T10:00:00Z');const storage={
   async listProjects(){return[{id:'sharp-cuts-web'}];},async listAutonomyTasks(id){return [...rows.values()].filter(x=>x.ownerId===id);},
   async createAutonomyTask(x){const row={...x,status:'queued',stateVersion:1};rows.set(x.id,row);return row;},
   async getAutonomyTask(id,owner){const r=rows.get(id);return r?.ownerId===owner?r:null;},
@@ -56,3 +56,5 @@ test('controlled lifecycle is a single durable test and cannot skip preparation 
  await f.service.request({operation:'test_reschedule'});await finish({state:'rescheduled',appointmentId:'12345678'});await f.service.request({operation:'test_cancel'});await finish({state:'cancelled',appointmentId:'12345678'});
  await assert.rejects(()=>f.service.request({operation:'test_create'}));assert.equal(f.rows.size,1);
 });
+
+test('historical November approval cannot authorise a new live test today',async()=>{const f=fixture();const expired=createFreshaExecutorJobs({storage:f.storage,ownerId:'test-owner',clock:()=>Date.parse('2026-12-04T12:00:00Z')});await assert.rejects(()=>expired.request({operation:'test_prepare'}),{code:'test_approval_date_expired'});});

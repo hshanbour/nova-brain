@@ -1,0 +1,68 @@
+import {randomUUID} from 'node:crypto';
+import {bookingError as fail, bookingHash as hash, bookingPrincipal, exactBookingDetails} from './fresha-booking-policy.js';
+
+const PROJECT='sharp-cuts-web', SCOPE='sharp_cuts_booking_proposals_v1';
+const samePrincipal=(a,b)=>a===bookingPrincipal(b);
+// Durable proposals are separate from model output. Only this service can put
+// a write into the executor queue; a conversational "yes" alone is not a grant.
+export function createFreshaBookingWorkflow({storage,ownerId,operations,clock=Date.now}) {
+  const get=id=>storage.getAutonomyTask(id,ownerId);
+  const scoped=t=>t?.ownerId===ownerId&&t.projectId===PROJECT&&t.metadata?.connectedExecution===SCOPE;
+  async function owned(id,principal){const t=await get(id);if(!scoped(t)||!samePrincipal(t.metadata.principal,principal))throw fail('booking_access_denied');return t;}
+  async function store(id,metadata){try{return await storage.createAutonomyTask({id,ownerId,projectId:PROJECT,title:'Sharp Cuts exact booking proposal',objective:'Customer confirmation and provider read-back required; no messages.',taskType:'fresha_proposal',maxSteps:1,maxRetries:0,metadata:{connectedExecution:SCOPE,...metadata}});}catch(e){const prior=await get(id);if(!scoped(prior)||hash(prior.metadata)!==hash({connectedExecution:SCOPE,...metadata}))throw e;return prior;}}
+  async function patch(t,metadata){const r=await storage.updateAutonomyTask(t.id,ownerId,{status:'completed',metadata:{...t.metadata,...metadata}},t.stateVersion);if(!r)throw fail('booking_proposal_changed');return r;}
+  const view=t=>({id:t.id,action:t.metadata.action,details:t.metadata.details,original:t.metadata.original||null,state:t.metadata.state,expiresAt:t.metadata.expiresAt,jobId:t.metadata.jobId||null,testOnly:t.metadata.testOnly===true,confirmationRequired:true});
+  async function current(t,p){if(!t.metadata.jobId)return t;const job=await operations.result(t.metadata.jobId,p);if(job.result?.state==='booking_prepared'&&t.metadata.state==='preparing')return patch(t,{state:'awaiting_confirmation',providerEvidence:job.result,expiresAt:new Date(clock()+10*60000).toISOString()});if(job.result?.state==='booking_verified'&&t.metadata.state!=='verified')return patch(t,{state:'verified',receipt:job.result});return t;}
+  return {
+    async prepare(input,principal={kind:'owner_preview'}) {
+      const who=bookingPrincipal(principal),status=await operations.status();
+      if(status.paused)throw fail('booking_paused');
+      if(!status.workerFresh||status.worker?.localOnly!==false||status.worker.state!=='business_visible')throw fail('authenticated_cloud_worker_required');
+      if(!/^[a-zA-Z0-9:_-]{10,160}$/.test(input.requestId||''))throw fail('request_id_required');
+      const action=input.bookingAction||'create';if(!['create','reschedule','cancel'].includes(action))throw fail('booking_action_invalid');
+      // The first live proof deliberately has no client, notifications or payment.
+      // Real customer writes need a verified channel-to-Fresha client binding;
+      // never fabricate that binding from a typed name, phone, or appointment ID.
+      if(who!=='owner_preview'||input.testOnly!==true)throw fail('verified_fresha_customer_binding_required');
+      let original=null,rootId=null;
+      if(action!=='create'){
+        const root=await current(await owned(input.previousProposalId,principal),principal);
+        if(root.metadata.state!=='verified'||root.metadata.receipt?.cancelled)throw fail('verified_active_booking_required');
+        original=root.metadata.receipt;rootId=root.metadata.rootId||root.id;
+        if(input.barber&&input.barber!==original.barber&&input.agreesAlternativeBarber!==true)throw fail('barber_agreement_required');
+        if(input.service&&input.service!==original.service)throw fail('reschedule_preserves_service');
+      }
+      const details=action==='cancel'?Object.fromEntries(['date','time','service','barber','durationMinutes','start','end','locationId'].map(k=>[k,original[k]])):exactBookingDetails({...input,service:original?.service||input.service,barber:input.barber||original?.barber},status.catalogue,clock);
+      const id='fresha_proposal_'+hash([who,input.requestId]).slice(0,40),old=await get(id);
+      if(old){if(!scoped(old)||old.metadata.principal!==who||hash(old.metadata.details)!==hash(details)||old.metadata.action!==action)throw fail('duplicate_request_conflict');return view(await current(old,principal));}
+      const t=await store(id,{principal:who,action,details,original,rootId,testOnly:true,state:'preparing',expiresAt:new Date(clock()+10*60000).toISOString()});
+      const job=await operations.enqueueBooking({operation:'booking_prepare',request:{proposalId:id,action,details,original,testOnly:true},requestId:id+':prepare'},principal);
+      return view(await patch(t,{jobId:job.id}));
+    },
+    async review(id,principal={kind:'owner_preview'}){const t=await current(await owned(id,principal),principal);const job=t.metadata.jobId?await operations.result(t.metadata.jobId,principal):null;return{...view(t),receipt:t.metadata.receipt||null,job};},
+    async confirm({proposalId,confirmation,approval},principal={kind:'owner_preview'}) {
+      let t=await current(await owned(proposalId,principal),principal),m=t.metadata;
+      if(m.state==='verified')return this.review(proposalId,principal);
+      if(m.state==='submitted'){
+        // Repair the enqueue/receipt crash window without a new write identity.
+        const job=await operations.enqueueBooking({operation:'booking_commit',request:{proposalId:t.id,action:m.action,details:m.details,original:m.original,testOnly:true,authority:{kind:'isolated_owner_test',expiresAt:m.expiresAt,confirmation:m.confirmation}},requestId:t.id+':commit'},principal);
+        if(m.jobId!==job.id)t=await patch(t,{jobId:job.id});return this.review(proposalId,principal);
+      }
+      if(m.state!=='awaiting_confirmation'||Date.parse(m.expiresAt)<=clock())throw fail('fresh_provider_proposal_required');
+      if(confirmation!==hash({id:t.id,action:m.action,details:m.details}))throw fail('exact_details_confirmation_required');
+      if(approval!=='ONE_ISOLATED_WALK_IN_NO_MESSAGES')throw fail('new_live_calendar_test_approval_required');
+      if((await operations.status()).paused)throw fail('booking_paused');
+      // CAS fences concurrent confirmations. Deterministic job ID allows recovery
+      // after a server crash between persisting consent and enqueueing the job.
+      t=await patch(t,{state:'submitted',confirmation,confirmedAt:new Date(clock()).toISOString()});
+      const job=await operations.enqueueBooking({operation:'booking_commit',request:{proposalId:t.id,action:m.action,details:m.details,original:m.original,testOnly:true,authority:{kind:'isolated_owner_test',expiresAt:m.expiresAt,confirmation}},requestId:t.id+':commit'},principal);
+      t=await patch(t,{jobId:job.id});return view(t);
+    },
+    async reconcile(id,principal={kind:'owner_preview'}) {
+      const t=await owned(id,principal);if(!['submitted','verified'].includes(t.metadata.state))throw fail('no_submitted_booking_to_reconcile');
+      const job=await operations.enqueueBooking({operation:'booking_reconcile',request:{proposalId:t.id,action:t.metadata.action,details:t.metadata.details,original:t.metadata.original,testOnly:true},requestId:t.id+':reconcile:'+randomUUID()},principal);
+      return view(await patch(t,{jobId:job.id}));
+    },
+    async confirmation(id,principal={kind:'owner_preview'}){const t=await current(await owned(id,principal),principal);return{...view(t),confirmation:hash({id:t.id,action:t.metadata.action,details:t.metadata.details})};},
+  };
+}

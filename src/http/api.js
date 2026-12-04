@@ -268,6 +268,7 @@ export function createApi({
   freshaExecutorJobs,
   freshaOperations,
   bookingConversation,
+  bookingWorkflow,
   projectAutomationControls,
   ownerContactPolicy,
   pstnSpeakerEnrollment,
@@ -376,7 +377,7 @@ export function createApi({
           if(!connectedPreview||!authorizeConsole||!freshaOperations){sendJson(response,403,{error:'Authenticated original Preview required.'});return;}
           await ready();response.setHeader('Cache-Control','no-store');
           if(request.method==='GET'){sendJson(response,200,await freshaOperations.status());return;}
-          if(request.method==='POST'&&request.headers.origin&&sameOriginRequest(request)){const input=await readJsonBody(request,4096);sendJson(response,200,input.action==='chat'?await bookingConversation.turn(input):input.action==='pause'?await freshaOperations.pause(input.paused):input.action==='result'?await bookingConversation.result(input.id):await freshaOperations.request(input));return;}
+          if(request.method==='POST'&&request.headers.origin&&sameOriginRequest(request)){const input=await readJsonBody(request,4096);sendJson(response,200,input.action==='prepareBooking'?await bookingWorkflow.prepare(input):input.action==='reviewBooking'?await bookingWorkflow.review(input.proposalId):input.action==='bookingConfirmation'?await bookingWorkflow.confirmation(input.proposalId):input.action==='confirmBooking'?await bookingWorkflow.confirm(input):input.action==='reconcileBooking'?await bookingWorkflow.reconcile(input.proposalId):input.action==='chat'?await bookingConversation.turn(input):input.action==='pause'?await freshaOperations.pause(input.paused):input.action==='result'?await bookingConversation.result(input.id):await freshaOperations.request(input));return;}
           sendJson(response,403,{error:'Same-origin owner request required.'});return;
         }
         if(['/api/admin/worker/fresha-operations/next','/api/admin/worker/fresha-operations/complete'].includes(pathname)&&request.method==='POST'){
