@@ -16,7 +16,7 @@ export function createOwnerCustomerBookingTest({storage,ownerId,config,binding,c
   if(/^\s*(stop|unsubscribe|quit|end)\s*[.!]?\s*$/i.test(message.content)){await patch(state,{stopped:true,latest:{at:new Date(clock()).toISOString(),state:'opt_out',recordRef:ref}});return{worked:false,reason:'customer_opt_out'};}
   if(!task){
    task=await storage.createAutonomyTask({id,ownerId,projectId:'sharp-cuts-web',title:'Owner WhatsApp booking turn',objective:'Bounded verified customer test; no owner memory.',taskType:'customer_test_turn',maxRetries:0,maxSteps:1,metadata:{state:'interpreting',recordRef:ref,startedAt:new Date(clock()).toISOString()}});
-   const p=state.metadata.proposalId||g.rootProposalId;
+   let p=state.metadata.proposalId||g.currentProposalId||g.rootProposalId;if(state.metadata.proposalId&&g.currentProposalId){const selected=await workflow.review(state.metadata.proposalId);if(selected.state==="verified")p=g.currentProposalId;}
    // Only customer-facing catalogue and this conversation enter the existing
    // Nova booking engine. Its owner principal is used internally solely for
    // the separately bound one-appointment acceptance grant.
