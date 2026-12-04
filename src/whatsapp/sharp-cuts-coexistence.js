@@ -1,6 +1,7 @@
 import {createCipheriv,createDecipheriv,createHash,createHmac,randomBytes,randomUUID,timingSafeEqual} from "node:crypto";
 import {createInMemoryStorage} from '../storage/in-memory-storage.js';
 import {retainDeliveryEvidence,deliveryEvidence,reconcileDeliveryEvidence} from './delivery-evidence.js';
+import {SHARP_CUTS_PUBLIC_BOOKING_PROFILE} from '../booking/sharp-cuts-booking.js';
 
 const PROJECT_ID="sharp-cuts-web";
 const CONVERSATION_PREFIX=`whatsapp_${PROJECT_ID}_`;
@@ -8,14 +9,7 @@ const BODY_LIMIT=4096;
 const LEASE_MS=120_000;
 const STOP=/^\s*(?:stop|unsubscribe|cancel|end|quit)\s*[.!]?\s*$/i;
 const GUPSHUP_WEBHOOK_IPS=new Set(["34.202.224.208","52.66.99.126","15.206.217.7","3.126.35.181","3.6.228.131","18.193.1.225","3.68.131.220","63.176.209.228","63.183.31.123"]);
-const VERIFIED_PROFILE=Object.freeze({
-  businessName:"Sharp Cuts Gents Barbers",
-  address:"57 Cheapside, Luton, LU1 2HN",
-  phone:"+44 1582 510565",
-  bookingSystem:"Fresha",
-  bookingUrl:"https://www.fresha.com/a/sharp-cuts-luton-uk-57-cheapside-p20zttw0",
-  limitations:["Do not invent prices, availability, staff schedules, bookings, offers, policies, or opening hours.","Ask a staff member to take over whenever the verified facts do not answer the customer."],
-});
+const VERIFIED_PROFILE=SHARP_CUTS_PUBLIC_BOOKING_PROFILE;
 
 export class SharpCutsWhatsAppError extends Error{
   constructor(message,{code="sharp_cuts_whatsapp_error",statusCode=400,category="validation",retryable=false}={}){super(message);this.name="SharpCutsWhatsAppError";this.code=code;this.statusCode=statusCode;this.category=category;this.retryable=retryable;}
@@ -39,16 +33,17 @@ export function createSharpCutsWhatsAppCoexistenceService({config,storage,ownerI
   const finish=async(claim,patch)=>{const saved=await storage.finishWhatsAppInbound({messageSid:claim.messageSid,ownerId,workerId:claim.leaseOwner,leaseToken:claim.leaseToken,...patch});if(!saved)throw new SharpCutsWhatsAppError("The WhatsApp worker lease was fenced.",{code:"sharp_cuts_whatsapp_lease_stale",statusCode:409,category:"storage",retryable:true});return saved;};
   const providerIpAuthorised=({sourceIp}={})=>settings.provider==="gupshup_coexistence"&&GUPSHUP_WEBHOOK_IPS.has(String(sourceIp||"").trim());
   const webhookAuthorised=({authorization,sourceIp}={})=>secureEqual(`Bearer ${settings.webhookToken}`,authorization)||providerIpAuthorised({sourceIp});
-  async function sendOwnerTest({to,text,inboundSid}){
+  async function sendOwnerTest({to,text,inboundSid,interactive}){
     if(settings.provider!=="gupshup_coexistence"||settings.mode!=="owner_test"||!settings.testRecipients.includes(to))throw new SharpCutsWhatsAppError("This recipient is not authorised for the Sharp Cuts owner test.",{code:"sharp_cuts_whatsapp_test_recipient_forbidden",statusCode:403,category:"authorization"});
     if(!settings.sendEnabled||!await executionAllowed())throw new SharpCutsWhatsAppError("Sharp Cuts WhatsApp execution is held.",{code:"sharp_cuts_whatsapp_execution_held",statusCode:403,category:"authorization"});
-    const claimed=await storage.claimWhatsAppOutbound({ownerId,inboundSid,bodyHash:hash(text)});
+    const payload=interactive||{type:'text',text,previewUrl:false},bodyHash=interactive?hash(JSON.stringify(payload)):hash(text);
+    const claimed=await storage.claimWhatsAppOutbound({ownerId,inboundSid,bodyHash});
     if(!claimed?.claimed){
       const previous=claimed?.message;
-      if(previous?.bodyHash===hash(text)&&previous.providerMessageSid&&['submitted','queued','sent','delivered','read'].includes(previous.status))return previous;
+      if(previous?.bodyHash===bodyHash&&previous.providerMessageSid&&['submitted','queued','sent','delivered','read'].includes(previous.status))return previous;
       throw new SharpCutsWhatsAppError("An earlier outbound attempt must be reconciled before any retry.",{code:"sharp_cuts_whatsapp_reconcile_required",statusCode:409,category:"provider"});
     }
-    const body=new URLSearchParams({channel:"whatsapp",source:settings.number.replace(/\D/g,""),destination:to.replace(/\D/g,""),message:JSON.stringify({type:"text",text,previewUrl:false}),"src.name":settings.appName});let response;
+    const body=new URLSearchParams({channel:"whatsapp",source:settings.number.replace(/\D/g,""),destination:to.replace(/\D/g,""),message:JSON.stringify(payload),"src.name":settings.appName});let response;
     if(!await executionAllowed()){await storage.updateWhatsAppOutbound(inboundSid,ownerId,{status:"blocked",errorCode:"automation_paused"});throw new SharpCutsWhatsAppError("Sharp Cuts WhatsApp execution is held.",{code:"sharp_cuts_whatsapp_execution_held",statusCode:403,category:"authorization"});}
     try{response=await fetchImpl("https://api.gupshup.io/wa/api/v1/msg",{method:"POST",headers:{apikey:settings.apiKey,"content-type":"application/x-www-form-urlencoded"},body:body.toString(),signal:AbortSignal.timeout(15_000)});}catch{await storage.updateWhatsAppOutbound(inboundSid,ownerId,{status:"uncertain",errorCode:"network_error"});throw new SharpCutsWhatsAppError("The owner-test delivery outcome is uncertain; Nova will not retry automatically.",{code:"sharp_cuts_whatsapp_send_uncertain",statusCode:502,category:"provider"});}
     const value=await response.json().catch(()=>null);
@@ -165,12 +160,16 @@ export function createSharpCutsWhatsAppCoexistenceService({config,storage,ownerI
         }
         for(const echo of value.message_echoes||[]){providerId(echo.id);echoes+=1;await storage.appendActivity({ownerId,projectId:PROJECT_ID,action:"sharp_cuts_whatsapp_business_app_echo",status:"completed",summary:"A staff reply from the preserved WhatsApp Business App was observed.",metadata:{providerMessageHash:hash(echo.id),source:"business_app_echo"}});}
         for(const message of value.messages||[]){
-          if(message?.type!=="text"||typeof message?.text?.body!=="string"){ignored+=1;continue;}
-          const messageSid=providerId(message.id),from=e164(message.from),text=safeText(message.text.body),personId=contactId(from),conversationId=`${CONVERSATION_PREFIX}${personId.slice(0,32)}`;
+          const interaction=message?.interactive?.button_reply||(message?.type==='button'?{id:message.button?.payload,title:message.button?.text}:null);
+          const content=message?.type==='text'?message.text?.body:interaction?.title;
+          if(typeof content!=='string'){ignored+=1;continue;}
+          const messageSid=providerId(message.id),from=e164(message.from),text=safeText(content),personId=contactId(from),conversationId=`${CONVERSATION_PREFIX}${personId.slice(0,32)}`;
           // Persist the deterministic transcript first. A retried callback can
           // complete a failed queue insert without creating a second message.
           await storage.ensureConversation({id:conversationId,ownerId,title:`Sharp Cuts WhatsApp · ${personId.slice(0,8)}`});
           await storage.appendMessage({id:`whatsapp-user-${hash(messageSid).slice(0,40)}`,conversationId,ownerId,role:"user",content:text});
+          const seconds=Number(message.timestamp),providerSentAt=Number.isFinite(seconds)&&seconds>0?new Date(seconds*1000).toISOString():null;
+          if(!await storage.getActivity('wa-input-'+hash(messageSid),ownerId))await storage.appendActivity({id:'wa-input-'+hash(messageSid),ownerId,projectId:PROJECT_ID,action:'sharp_cuts_customer_input',status:'completed',summary:'Authenticated customer message timing and reply binding.',metadata:{providerSentAt,receivedAt:new Date().toISOString(),buttonId:interaction?.id?String(interaction.id).slice(0,160):null,replyTo:message.context?.id||null}});
           const claimed=await storage.claimWhatsAppInbound({messageSid,ownerId,conversationId,contactId:personId,contactCiphertext:encryptContact(from,settings.identityKeyBytes),bodyHash:hash(text)});
           if(!claimed?.claimed){duplicates+=1;continue;}
           accepted+=1;
@@ -194,7 +193,7 @@ export function createSharpCutsWhatsAppCoexistenceService({config,storage,ownerI
       }
       return{accepted:true,queued:accepted,duplicates,ignored,echoes,...(statusReceived?{statusReceipts:{received:statusReceived,matched:statusMatched,unmatched:statusReceived-statusMatched}}:{}),...(providerSource&&accepted===0&&echoes===0&&ignored>0?{acknowledgedOnly:true}:{})};
     },
-    async processNext({workerId=`sharp-cuts-whatsapp-${randomUUID()}`,recordRef,approvedReplyHash}={}){
+    async processNext({workerId=`sharp-cuts-whatsapp-${randomUUID()}`,recordRef,approvedReplyHash,interactive,bookingReply=false}={}){
       if(!settings.configured||!settings.receiveEnabled)return{worked:false,reason:"not_enabled"};
       if(!await executionAllowed())return{worked:false,reason:"execution_held",sent:false};
       if(storage.provider==="postgres"&&await storage.supportsSharpCutsWhatsAppReview()!==true){
@@ -209,21 +208,22 @@ export function createSharpCutsWhatsAppCoexistenceService({config,storage,ownerI
         reviewed=await storage.getWhatsAppMessage({ownerId,conversationId:`review_${CONVERSATION_PREFIX}${recordRef.slice(0,32)}`,messageId:`review-whatsapp-assistant-${recordRef.slice(0,40)}`});
         if(reviewed?.role!=='assistant'||hash(safeText(reviewed.content))!==approvedReplyHash)return{worked:false,sent:false,reason:'reviewed_reply_changed_or_missing'};
       }
+      if(interactive||bookingReply){const turn=await storage.getAutonomyTask('owner_customer_wa_turn_'+recordRef,ownerId);if(turn?.projectId!==PROJECT_ID||turn.metadata.state!=='ready'||turn.metadata.reply!==reviewed?.content||JSON.stringify(turn.metadata.interactive||null)!==JSON.stringify(interactive||null))return{worked:false,sent:false,reason:'customer_reply_binding_required'};}
       const claim=await storage.claimNextWhatsAppInbound({ownerId,workerId,leaseMs:LEASE_MS,conversationPrefix:CONVERSATION_PREFIX,messageSid:target?.messageSid||null});if(!claim)return{worked:false};
       try{
         const userMessageId=`whatsapp-user-${hash(claim.messageSid).slice(0,40)}`,assistantMessageId=`whatsapp-assistant-${hash(claim.messageSid).slice(0,40)}`,userMessage=await storage.getWhatsAppMessage({ownerId,conversationId:claim.conversationId,messageId:userMessageId});
         if(!userMessage)throw new SharpCutsWhatsAppError("The queued Sharp Cuts WhatsApp message is missing.",{code:"sharp_cuts_whatsapp_message_missing",statusCode:500,category:"storage",retryable:true});
-        if(STOP.test(userMessage.content)){await finish(claim,{status:"opt_out_received",errorCode:null});await storage.appendActivity({ownerId,projectId:PROJECT_ID,action:"sharp_cuts_whatsapp_opt_out_received",status:"completed",summary:"A WhatsApp opt-out was captured and no automated reply was sent.",metadata:{conversationId:claim.conversationId,contactId:claim.contactId}});return{worked:true,status:"opt_out_received",conversationId:claim.conversationId};}
+        if(STOP.test(userMessage.content)&&!(bookingReply&&/^cancel[.!]?$/i.test(userMessage.content.trim()))){await finish(claim,{status:"opt_out_received",errorCode:null});await storage.appendActivity({ownerId,projectId:PROJECT_ID,action:"sharp_cuts_whatsapp_opt_out_received",status:"completed",summary:"A WhatsApp opt-out was captured and no automated reply was sent.",metadata:{conversationId:claim.conversationId,contactId:claim.contactId}});return{worked:true,status:"opt_out_received",conversationId:claim.conversationId};}
         let assistant=await storage.getWhatsAppMessage({ownerId,conversationId:claim.conversationId,messageId:assistantMessageId}),runId=claim.runId;
         if(reviewed)assistant=await storage.appendMessage({id:assistantMessageId,conversationId:claim.conversationId,ownerId,role:'assistant',content:reviewed.content});
         if(!assistant){const result=await novaTurn({message:userMessage.content,conversationId:claim.conversationId,requestId:`sharp-cuts-whatsapp:${hash(claim.messageSid)}`,userMessageId,assistantMessageId,context:{channel:"whatsapp",projectId:PROJECT_ID,personId:claim.contactId,externalActionsAllowed:false,verifiedBusinessProfile:VERIFIED_PROFILE}});assistant={id:result.id||assistantMessageId,content:safeText(result.message)};runId=result.runId||null;const checkpoint=await storage.checkpointWhatsAppInbound({messageSid:claim.messageSid,ownerId,workerId:claim.leaseOwner,leaseToken:claim.leaseToken,runId,assistantMessageId:assistant.id});if(!checkpoint)throw new SharpCutsWhatsAppError("The WhatsApp worker lease was fenced after drafting.",{code:"sharp_cuts_whatsapp_lease_stale",statusCode:409,category:"storage",retryable:true});}
         const reply=safeText(assistant.content),to=decryptContact(claim.contactCiphertext,settings.identityKeyBytes);
         if(!await executionAllowed()){await finish(claim,{status:"awaiting_owner_review",runId,assistantMessageId:assistant.id,errorCode:"automation_paused"});return{worked:true,status:"awaiting_owner_review",sent:false,reason:"execution_held"};}
         if(settings.sendEnabled===true&&settings.mode==="owner_test"&&settings.testRecipients.includes(to)){
-          const outbound=await sendOwnerTest({to,text:reply,inboundSid:claim.messageSid});
+          const outbound=await sendOwnerTest({to,text:reply,inboundSid:claim.messageSid,interactive});
           await finish(claim,{status:"replied",runId,assistantMessageId:assistant.id,errorCode:null});
           await storage.appendActivity({ownerId,projectId:PROJECT_ID,runId,action:"sharp_cuts_whatsapp_owner_test_reply_submitted",status:"completed",summary:"Nova submitted one reply to an allowlisted owner-controlled WhatsApp test number.",metadata:{conversationId:claim.conversationId,outboundStatus:outbound.status}});
-          return{worked:true,status:"replied",conversationId:claim.conversationId,sent:true,providerStatus:outbound.status,delivered:["delivered","read"].includes(outbound.status)};
+          return{worked:true,status:"replied",conversationId:claim.conversationId,sent:true,providerMessageId:outbound.providerMessageSid,providerStatus:outbound.status,submittedAt:outbound.createdAt,delivered:["delivered","read"].includes(outbound.status)};
         }
         await finish(claim,{status:"awaiting_owner_review",runId,assistantMessageId:assistant.id,errorCode:null});
         await storage.appendActivity({ownerId,projectId:PROJECT_ID,runId,action:"sharp_cuts_whatsapp_reply_drafted",status:"completed",summary:"Nova prepared a project-scoped WhatsApp reply for owner review; nothing was sent.",metadata:{conversationId:claim.conversationId,replyHash:hash(assistant.content),sendEnabled:false}});
