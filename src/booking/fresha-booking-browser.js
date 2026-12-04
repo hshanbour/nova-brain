@@ -44,12 +44,12 @@ export function createFreshaBookingBrowser({context,root,verifyBusiness,clock=Da
    if(cancelled&&!detailUrl)throw Error('cancelled_detail_reference_missing');
    if(detailUrl){const u=new URL(detailUrl);if(u.origin!==ORIGIN||u.searchParams.get('focusedBookingId')!==expected.appointmentId||u.searchParams.get('location_id')!==LOCATION||!u.pathname.includes('/view-appointment/'))throw Error('appointment_url_binding_invalid');await p.goto(detailUrl,{waitUntil:'domcontentloaded'});}
    else{const card=p.locator(`[id="calendar-event-booking-${expected.appointmentId}"]`);await card.waitFor({timeout:30000});const text=await card.innerText();if(!text.includes('Walk-in')||!text.includes(expected.service.trim()))throw Error('appointment_customer_or_service_mismatch');await card.click();}
-   stage='detail_loaded';const d=p.getByRole('dialog').last();await d.getByText(`${expected.time} • ${expected.durationMinutes}m • ${expected.barber}`,{exact:true}).waitFor({timeout:30000});
+   stage='detail_loaded';const d=p.getByRole('dialog',{name:'View appointment',exact:true});await d.getByText(`${expected.time} • ${expected.durationMinutes}m • ${expected.barber}`,{exact:true}).waitFor({timeout:30000});
    const u=origin(p);if(u.searchParams.get('focusedBookingId')!==expected.appointmentId||!u.pathname.includes('/view-appointment/'))throw Error('appointment_url_binding_invalid');
    if(cancelled){await d.getByText('Cancelled',{exact:true}).first().waitFor();await d.getByText('Walk in',{exact:true}).waitFor();}
    else await validateForm(p,expected);
    return{p,detailUrl:p.url()};
-  }catch(e){await p.close();throw e;}
+  }catch(e){try{const u=origin(p);if(u.searchParams.get('focusedBookingId')===expected.appointmentId){await writeFile(join(root,'booking-detail-failure.json'),JSON.stringify({stage,appointmentId:expected.appointmentId,expectedTime:expected.time,path:u.pathname,dialogs:await p.getByRole('dialog').count(),error:String(e.message).slice(0,600)}),{mode:0o600});await writeFile(join(root,'booking-detail-failure-controls.txt'),(await p.getByRole('dialog').allTextContents()).join('\n---\n'),{mode:0o600});}}catch{}await p.close();throw e;}
  }
  async function identify(j){
   if(j.appointmentId)return j;
