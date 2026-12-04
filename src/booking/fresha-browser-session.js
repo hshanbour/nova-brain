@@ -72,17 +72,20 @@ export async function startFreshaBrowserSession({root,repositoryRoot,chromium,ch
     // Independently read the business label from Fresha's authenticated settings
     // page. Keep this evidence in memory, scoped to this browser lifetime. A
     // generic Add button or a remembered location URL is not account evidence.
-    let verifiedBusiness=false;
+    let verifiedBusiness=false,nextBusinessCheck=0;
     async function verifyBusiness(){
+      if(Date.now()<nextBusinessCheck)return verifiedBusiness;
       const check=await context.newPage();
       try {
         await check.goto('https://partners.fresha.com/setup',{waitUntil:'domcontentloaded',timeout:45000});
         await check.getByText('Manage settings for SHARP CUTS.',{exact:true}).waitFor({state:'visible',timeout:15000});
         verifiedBusiness=new URL(check.url()).origin==='https://partners.fresha.com';
+        verifyBusiness.failureReason=null;nextBusinessCheck=Date.now()+30000;
       } catch {
         verifiedBusiness=false;
         const current=new URL(check.url());
         const state={at:new Date().toISOString(),expectedOrigin:current.origin==='https://partners.fresha.com',page:current.pathname.startsWith('/users/login')?'login':current.pathname==='/setup'?'business_settings':'other'};
+        verifyBusiness.failureReason=state.page==='login'?'fresha_reauthentication_required':'fresha_business_check_temporarily_unavailable';nextBusinessCheck=Date.now()+5*60000;
         await writeFile(join(dir,'business-check-diagnostic.json'),JSON.stringify(state),{mode:0o600});
         if(state.expectedOrigin&&state.page==='business_settings'){try{await writeFile(join(dir,'business-check-controls.txt'),await check.locator('body').ariaSnapshot({timeout:2000}),{mode:0o600});}catch{}}
       }

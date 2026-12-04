@@ -73,7 +73,7 @@ export function createFreshaBookingBrowser({context,root,verifyBusiness,clock=Da
  }
  return{async run(operation,q){let p,j;stage='business';try{
   if(q.testOnly!==true||!['create','reschedule','cancel'].includes(q.action))throw Error('customer_write_not_released');
-  if(!await verifyBusiness())throw Error('fresha_reauthentication_required');
+  if(!await verifyBusiness())throw Error(verifyBusiness.failureReason||'fresha_reauthentication_required');
   j=await load(q.proposalId);
   const fingerprint=bookingHash({action:q.action,details:q.details,original:q.original});
   if(j&&j.fingerprint!==fingerprint)throw Error('proposal_details_changed');
