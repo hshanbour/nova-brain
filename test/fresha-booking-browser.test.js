@@ -18,3 +18,12 @@ test('an uncertain journalled creation cannot submit again without an exact refe
  const root=await mkdtemp(join(tmpdir(),'nova-booking-browser-'));let pages=0;
  try{await mkdir(join(root,'booking-journal'));await writeFile(join(root,'booking-journal',proposalId+'.json'),JSON.stringify({proposalId,attempted:true,fingerprint:bookingHash({action:q.action,details:q.details,original:q.original})}));const browser=createFreshaBookingBrowser({root,context:{async newPage(){pages++;throw Error('must not open a new form');}},verifyBusiness:async()=>true});const r=await browser.run('booking_commit',q);assert.equal(r.state,'uncertain');assert.equal(r.reason,'creation_reference_requires_reconciliation');assert.equal(pages,0);}finally{await cleanup(root);}
 });
+
+test('journal-bound detail readback does not depend on the calendar Add control',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'nova-booking-browser-'));const request={...q,details:{...q.details,durationMinutes:25}};let current='',closed=false;
+ const url='https://partners.fresha.com/calendar/drawer/view-appointment/98765?location_id=139805&focusedBookingId=12345';
+ const text={async waitFor(){},async isVisible(){return false;}};
+ const dialog={last(){return this;},getByText(){return text;},async innerText(){return 'Haircut Hamood 25m or leave empty for walk-ins';},getByRole(role){assert.equal(role,'checkbox');return{async count(){return 0;}};}};
+ const page={setDefaultTimeout(){},async goto(u){current=u;},url(){return current;},getByRole(role){assert.equal(role,'dialog','must not ask for Add/Save');return dialog;},async close(){closed=true;}};
+ try{await mkdir(join(root,'booking-journal'));await writeFile(join(root,'booking-journal',proposalId+'.json'),JSON.stringify({proposalId,attempted:true,appointmentId:'12345',detailUrl:url,fingerprint:bookingHash({action:request.action,details:request.details,original:request.original})}));const browser=createFreshaBookingBrowser({root,context:{async newPage(){return page;}},verifyBusiness:async()=>true});const r=await browser.run('booking_reconcile',request);assert.equal(r.state,'booking_verified');assert.equal(r.appointmentId,'12345');assert.equal(current,url);assert.equal(closed,true);}finally{await cleanup(root);}
+});
