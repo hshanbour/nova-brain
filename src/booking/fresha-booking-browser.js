@@ -9,7 +9,7 @@ const calendar=date=>`${ORIGIN}/calendar?date=${date}&view=day&location_id=${LOC
 function origin(page){const u=new URL(page.url());if(u.origin!==ORIGIN||!u.pathname.startsWith('/calendar')||u.searchParams.get('location_id')!==LOCATION)throw Error('wrong_calendar_origin');return u;}
 const conflict=text=>/conflict|not available|overlap|double.book/i.test(text);
 export function appointmentSummaryPattern(d){const escape=s=>String(s).replace(/[.*+?^${}()|[\]\\]/g,'\\$&');return new RegExp('^'+escape(d.time)+'\\s*•\\s*'+escape(d.durationMinutes)+'m\\s*•\\s*'+escape(d.barber)+'(?:\\s*Preferred team member)?$');}
-export function hasAppointmentSummary(text,d){const source=appointmentSummaryPattern(d).source.slice(1,-1);return new RegExp('(?:^|\\s)'+source+'(?=\\s|$)').test(text.replace(/\s+/g,' '));}
+export function hasAppointmentSummary(text,d){return new RegExp(appointmentSummaryPattern(d).source,'m').test(text.replace(/\r/g,''));}
 // All writes are journalled BEFORE the UI submission on the existing encrypted
 // profile volume. A lost response never licenses a second click on Save.
 export function createFreshaBookingBrowser({context,root,verifyBusiness,clock=Date.now}){
