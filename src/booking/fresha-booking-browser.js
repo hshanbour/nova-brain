@@ -16,7 +16,7 @@ export function createFreshaBookingBrowser({context,root,verifyBusiness,clock=Da
  const dir=join(root,'booking-journal');let stage='starting';
  async function load(id){if(!/^fresha_proposal_[a-f0-9]{40}$/.test(id||''))throw Error('invalid_proposal_id');try{return JSON.parse(await readFile(join(dir,id+'.json'),'utf8'));}catch(e){if(e.code==='ENOENT')return null;throw e;}}
  async function save(id,data){await mkdir(dir,{recursive:true,mode:0o700});const path=join(dir,id+'.json');await writeFile(path+'.tmp',JSON.stringify(data),{mode:0o600});await rename(path+'.tmp',path);}
- async function open(date){const p=await context.newPage();p.setDefaultTimeout(30000);try{await p.goto(calendar(date),{waitUntil:'domcontentloaded'});origin(p);await p.getByRole('button',{name:'Add',exact:true}).waitFor();return p;}catch(e){await p.close().catch(()=>{});throw e;}}
+ async function open(date){const p=await context.newPage();p.setDefaultTimeout(30000);try{await p.bringToFront();await p.goto(calendar(date),{waitUntil:'domcontentloaded'});origin(p);await p.getByRole('button',{name:'Add',exact:true}).waitFor();return p;}catch(e){await p.close().catch(()=>{});throw e;}}
  async function available(p,d,{select=false}={}){try{
   stage='service_selection';
   await p.getByRole('button',{name:'Add',exact:true}).click();await p.getByRole('button',{name:'Appointment',exact:true}).click();
@@ -36,11 +36,11 @@ export function createFreshaBookingBrowser({context,root,verifyBusiness,clock=Da
   if(await dialog.getByRole('checkbox').count())throw Error('notification_controls_require_inspection');
   return dialog;
  }
- async function details(expected,{cancelled=false,detailUrl=null}={}){
+ async function details(expected,{cancelled=false,detailUrl=null,existingPage=null}={}){
   if(!/^[0-9]{4,20}$/.test(expected.appointmentId||''))throw Error('appointment_reference_required');
   // A saved, exact-ID detail URL does not need the calendar's Add control.
   // Drawer restoration can hide that unrelated control even when details work.
-  const p=detailUrl?await context.newPage():await open(expected.date);p.setDefaultTimeout(30000);
+  const p=existingPage||(detailUrl?await context.newPage():await open(expected.date));p.setDefaultTimeout(30000);await p.bringToFront();
   try{
    stage='detail_navigation';
    if(cancelled&&!detailUrl)throw Error('cancelled_detail_reference_missing');
@@ -101,8 +101,8 @@ export function createFreshaBookingBrowser({context,root,verifyBusiness,clock=Da
   const original=q.original;if(!original?.proposalId)throw Error('original_receipt_required');
   const prior=await load(original.proposalId);if(!prior?.receipt||prior.receipt.appointmentId!==original.appointmentId||prior.receipt.cancelled)throw Error('original_journal_binding_invalid');
   assertSameBooking(original,prior.receipt);
-  if(q.action==='reschedule'){const check=await open(q.details.date);try{await available(check,q.details);}finally{await check.close();}}
-  stage='original_readback';const loaded=await details(original,{detailUrl:prior.detailUrl});p=loaded.p;
+  if(q.action==='reschedule'){p=await open(q.details.date);await available(p,q.details);}
+  stage='original_readback';const loaded=await details(original,{detailUrl:prior.detailUrl,existingPage:p});p=loaded.p;
   if(operation==='booking_prepare')return{state:'booking_prepared',proposalId:q.proposalId,action:q.action,...q.details,walkIn:true,notifications:false,customerCreated:false};
   j={proposalId:q.proposalId,fingerprint,details:q.details,appointmentId:original.appointmentId,detailUrl:loaded.detailUrl,attempted:true,submittedAt:new Date(clock()).toISOString()};
   if(q.action==='reschedule'){
