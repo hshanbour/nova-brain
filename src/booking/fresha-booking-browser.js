@@ -118,7 +118,7 @@ export function createFreshaBookingBrowser({context,root,verifyBusiness,clock=Da
    stage='service_time_editor';await p.getByRole('button',{name:original.service,exact:true}).click();
    const time=p.getByLabel('Start time',{exact:true});await time.click();
    const option=p.getByRole('option',{name:q.details.time.replace(/\s/g,''),exact:true});
-   if(await option.count()!==1)throw Error('time_option_ambiguous');await option.click();
+   await option.waitFor();if(await option.count()!==1)throw Error('time_option_ambiguous');await option.click();await time.getByText(q.details.time.replace(/\s/g,''),{exact:true}).waitFor();
    if((await time.innerText()).replace(/\s/g,'')!==q.details.time.replace(/\s/g,''))throw Error('edited_time_mismatch');
    const editor=p.getByRole('dialog').last();const editorText=await editor.innerText();
    if(conflict(editorText)||await editor.getByRole('checkbox').count())throw Error('edited_form_requires_inspection');
