@@ -3,9 +3,14 @@ import assert from 'node:assert/strict';
 import {mkdtemp,readFile,writeFile,mkdir,rm} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {tmpdir} from 'node:os';
-import {createFreshaBookingBrowser,appointmentSummaryPattern,hasAppointmentSummary} from '../src/booking/fresha-booking-browser.js';
+import {createFreshaBookingBrowser,appointmentSummaryPattern,hasAppointmentSummary,waitForCustomerCalendar} from '../src/booking/fresha-booking-browser.js';
 import {bookingHash} from '../src/booking/fresha-booking-policy.js';
 const proposalId='fresha_proposal_'+'a'.repeat(40);
+test('customer Book now waits for navigation while preserving exact origin, shop and customer checks',async()=>{
+ let current='https://partners.fresha.com/clients/list/drawer/clients/99001122';
+ const destination='https://partners.fresha.com/calendar/pick-from-calendar?location_id=139805&appt_customerId=99001122';
+ await waitForCustomerCalendar({url:()=>current,async waitForURL(predicate){assert.equal(predicate(new URL(current)),false);for(const bad of [destination.replace('partners.fresha.com','example.test'),destination.replace('139805','999999'),destination.replace('99001122','99001123')])assert.equal(predicate(new URL(bad)),false);current=destination;assert.equal(predicate(new URL(current)),true);}},'99001122');
+});
 const q={proposalId,testOnly:true,action:'create',details:{date:'2026-12-04',time:'4:00 pm',start:'2026-12-04T16:00:00Z',service:'Haircut',barber:'Hamood'},authority:{kind:'isolated_owner_test',expiresAt:'2026-12-04T15:00:00Z'}};
 test('provider preferred-staff label is allowed but wrong time, duration or staff is not',()=>{const re=appointmentSummaryPattern({time:'4:00 pm',durationMinutes:25,barber:'Hamood'});for(const s of ['4:00 pm • 25m • Hamood','4:00 pm • 25m • HamoodPreferred team member'])assert.match(s,re);for(const s of ['4:30 pm • 25m • Hamood','4:00 pm • 20m • Hamood','4:00 pm • 25m • Hamood other','14:00 pm • 25m • Hamood'])assert.doesNotMatch(s,re);});
 test('rendered panel row may contain nested preferred-team text without weakening exact time checks',()=>{const d={time:'4:00 pm',durationMinutes:25,barber:'Hamood'},text='Services\n25m total\nHaircut\n4:00 pm • 25m • Hamood\nPreferred team member\nEdit\nRemove';assert.equal(hasAppointmentSummary(text,d),true);assert.equal(hasAppointmentSummary(text,{...d,time:'4:30 pm'}),false);assert.equal(hasAppointmentSummary(text,{...d,barber:'Ham'}),false);assert.equal(hasAppointmentSummary(text.replace('4:00 pm','14:00 pm'),d),false);});

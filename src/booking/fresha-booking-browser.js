@@ -8,6 +8,10 @@ import {verifyEmailOnlyNotifications} from './fresha-notification-safety.js';
 const ORIGIN='https://partners.fresha.com',LOCATION='139805';
 const calendar=date=>`${ORIGIN}/calendar?date=${date}&view=day&location_id=${LOCATION}&calendar_selected_resources=e-working`;
 function origin(page){const u=new URL(page.url());if(u.origin!==ORIGIN||!u.pathname.startsWith('/calendar')||u.searchParams.get('location_id')!==LOCATION)throw Error('wrong_calendar_origin');return u;}
+export async function waitForCustomerCalendar(page,customerId){
+ await page.waitForURL(u=>u.origin===ORIGIN&&u.pathname==='/calendar/pick-from-calendar'&&u.searchParams.get('location_id')===LOCATION&&u.searchParams.get('appt_customerId')===customerId,{timeout:30000});
+ if(origin(page).searchParams.get('appt_customerId')!==customerId)throw Error('customer_form_binding_mismatch');
+}
 const conflict=text=>/conflict|not available|overlap|double.book/i.test(text);
 export function appointmentSummaryPattern(d){const escape=s=>String(s).replace(/[.*+?^${}()|[\]\\]/g,'\\$&');return new RegExp('^'+escape(d.time)+'\\s*•\\s*'+escape(d.durationMinutes)+'m\\s*•\\s*'+escape(d.barber)+'(?:\\s*Preferred team member)?$');}
 export function hasAppointmentSummary(text,d){return new RegExp(appointmentSummaryPattern(d).source,'m').test(text.replace(/\r/g,''));}
@@ -27,7 +31,7 @@ export function createFreshaBookingBrowser({context,root,verifyBusiness,clock=Da
    await p.goto(`${ORIGIN}/clients/list/drawer/clients/${c.id}?client-list-offset=0&client-list-query=${encodeURIComponent(c.email)}`,{waitUntil:'domcontentloaded'});
    const u=new URL(p.url());if(u.origin!==ORIGIN||u.pathname!==`/clients/list/drawer/clients/${c.id}`)throw Error('customer_profile_origin_mismatch');
    await p.getByRole('button',{name:c.email,exact:true}).waitFor();await p.getByRole('button',{name:'Book now',exact:true}).click();
-   if(origin(p).searchParams.get('appt_customerId')!==c.id)throw Error('customer_form_binding_mismatch');
+   await waitForCustomerCalendar(p,c.id);
    await p.getByRole('button',{name:'View available times',exact:true}).click();
   }else{await p.getByRole('button',{name:'Add',exact:true}).click();await p.getByRole('button',{name:'Appointment',exact:true}).click();}
   const service=p.getByRole('button',{name:d.service,exact:true});await service.or(p.getByText('View available times',{exact:true})).first().waitFor();if(!await service.isVisible())await p.getByText('View available times',{exact:true}).click();
