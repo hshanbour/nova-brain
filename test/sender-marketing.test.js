@@ -1,6 +1,7 @@
 import {SENDER_FREE_BRANDING} from "../src/email/sender-free-branding.js";
 import test from "node:test";
 import assert from "node:assert/strict";
+import {createHash} from 'node:crypto';
 import {buildSharpCutsWinbackReview} from "../src/automation/sharp-cuts-campaign.js";
 import {buildSenderCampaignDraft,createSenderMarketingClient,parseSharpCutsSenderConfig,senderReadiness,SHARP_CUTS_SENDER_PLAN} from "../src/email/sender-marketing.js";
 
@@ -9,6 +10,14 @@ const CONFIG=parseSharpCutsSenderConfig({
   NOVA_SHARP_CUTS_SENDER_GROUP_ID:"group_90day",
   NOVA_SHARP_CUTS_SENDER_DOMAIN:"sharpcuts.uk",
   NOVA_SHARP_CUTS_SENDER_FROM_EMAIL:"info@sharpcuts.uk",
+});
+
+test('appointment reminder uses one transactional recipient and no campaign endpoint',async()=>{
+ const calls=[],html='<p>Exact appointment reminder</p>',recipient='owner@example.test';
+ const client=createSenderMarketingClient({config:CONFIG,fetchImpl:async(url,options)=>{calls.push({url,body:JSON.parse(options.body)});return Response.json({success:true,emailId:'synthetic-reminder'});}});
+ const authority={operation:'owner_customer_reminder',projectId:'sharp-cuts-web',recipient,customerId:'99001122',appointmentId:'99112233',contentHash:createHash('sha256').update(html).digest('hex'),idempotencyKey:'owner_reminder_email_'+'a'.repeat(64)};
+ await assert.rejects(()=>client.sendAppointmentReminder({recipient,subject:'Test',html,text:'Test'},{authority:{...authority,recipient:'other@example.test'}}));assert.equal(calls.length,0);
+ const r=await client.sendAppointmentReminder({recipient,subject:'Test',html,text:'Test'},{authority});assert.equal(r.status,'submitted');assert.equal(calls.length,1);assert.equal(new URL(calls[0].url).pathname.endsWith('/message/send'),true);assert.deepEqual(calls[0].body.to,{email:recipient});assert.equal(calls[0].body.from.email,'info@sharpcuts.uk');assert.equal(r.delivered,undefined);
 });
 
 test('suppression readiness reads complete inventory and exposes counts only',async()=>{

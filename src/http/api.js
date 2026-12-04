@@ -1,4 +1,5 @@
 import { readFormBody, readJsonBody, readMultipartUpload } from "./body.js";
+import {CUSTOMER_PUBLIC_HOST,publicCustomerRouteAllowed} from './customer-public-surface.js';
 import {createSpeakerDiagnostic} from '../voice/speaker-diagnostic.js';
 import {usesServiceAuthentication} from "../identity/console-access.js";
 import {connectedTaskAllowed,isFreshCodingParent,connectedExecutionDenied} from '../identity/connected-execution.js';
@@ -270,6 +271,9 @@ export function createApi({
   bookingConversation,
   bookingWorkflow,
   customerReminders,
+  ownerCustomerTest,
+  reminderNotifications,
+  ownerCustomerWhatsApp,
   projectAutomationControls,
   ownerContactPolicy,
   pstnSpeakerEnrollment,
@@ -332,7 +336,7 @@ export function createApi({
       const url = new URL(request.url || "/", "http://localhost");
       const pathname = url.pathname;
       const forwardedHost=String(request.headers?.["x-forwarded-host"]||request.headers?.host||"").split(",")[0].trim().toLowerCase().split(":")[0];
-      if(forwardedHost==="scnovawa.vercel.app"&&pathname!=="/wa"){
+      if(forwardedHost===CUSTOMER_PUBLIC_HOST&&!publicCustomerRouteAllowed(pathname,request.method)){
         sendJson(response,404,{error:"Not found."});
         return;
       }
@@ -385,12 +389,12 @@ export function createApi({
           if(!connectedPreview||!authorizeConsole||!freshaOperations){sendJson(response,403,{error:'Authenticated original Preview required.'});return;}
           await ready();response.setHeader('Cache-Control','no-store');
           if(request.method==='GET'){sendJson(response,200,await freshaOperations.status());return;}
-          if(request.method==='POST'&&request.headers.origin&&sameOriginRequest(request)){const input=await readJsonBody(request,4096);sendJson(response,200,input.action==='issueReminder'?await customerReminders.issue(input):input.action==='prepareBooking'?await bookingWorkflow.prepare(input):input.action==='reviewBooking'?await bookingWorkflow.review(input.proposalId):input.action==='bookingConfirmation'?await bookingWorkflow.confirmation(input.proposalId):input.action==='confirmBooking'?await bookingWorkflow.confirm(input):input.action==='reconcileBooking'?await bookingWorkflow.reconcile(input.proposalId):input.action==='chat'?await bookingConversation.turn(input):input.action==='pause'?await freshaOperations.pause(input.paused):input.action==='result'?await bookingConversation.result(input.id):await freshaOperations.request(input));return;}
+          if(request.method==='POST'&&request.headers.origin&&sameOriginRequest(request)){const input=await readJsonBody(request,4096);sendJson(response,200,input.action==='activateOwnerWhatsApp'?await ownerCustomerTest.activateWhatsApp():input.action==='ownerWhatsAppStatus'?await ownerCustomerWhatsApp.status():input.action==='sendOwnerReminder'?await reminderNotifications.send(input):input.action==='reminderReceipt'?await reminderNotifications.review(input.proposalId):input.action==='configureOwnerCustomerTest'?await ownerCustomerTest.configure(input):input.action==='ownerCustomerTest'?await ownerCustomerTest.review():input.action==='issueReminder'?await customerReminders.issue(input):input.action==='prepareBooking'?await bookingWorkflow.prepare(input):input.action==='reviewBooking'?await bookingWorkflow.review(input.proposalId):input.action==='bookingConfirmation'?await bookingWorkflow.confirmation(input.proposalId):input.action==='confirmBooking'?await bookingWorkflow.confirm(input):input.action==='reconcileBooking'?await bookingWorkflow.reconcile(input.proposalId):input.action==='chat'?await bookingConversation.turn(input):input.action==='pause'?await freshaOperations.pause(input.paused):input.action==='result'?await bookingConversation.result(input.id):await freshaOperations.request(input));return;}
           sendJson(response,403,{error:'Same-origin owner request required.'});return;
         }
         if(['/api/admin/worker/fresha-operations/next','/api/admin/worker/fresha-operations/complete','/api/admin/worker/fresha-operations/health'].includes(pathname)&&request.method==='POST'){
           if(!connectedPreview||!freshaOperations){sendJson(response,403,{error:'Original Preview executor only.'});return;}
-          authorizeLocalWorker(request,config.localWorkerToken);await ready();const input=await readJsonBody(request,32768);sendJson(response,200,await freshaOperations[pathname.endsWith('/next')?'next':pathname.endsWith('/health')?'health':'complete'](input));return;
+          authorizeLocalWorker(request,config.localWorkerToken);await ready();const input=await readJsonBody(request,32768);if(pathname.endsWith('/next')&&input.connection?.localOnly===false&&input.connection?.state==='business_visible')await ownerCustomerWhatsApp?.tick().catch(e=>ownerCustomerWhatsApp.reportFailure(e));sendJson(response,200,await freshaOperations[pathname.endsWith('/next')?'next':pathname.endsWith('/health')?'health':'complete'](input));return;
         }
         if(pathname==='/api/business-automation/sharp-cuts/fresha-connection'){
           if(!connectedPreview||!authorizeConsole||!freshaExecutorJobs){sendJson(response,403,{error:'Authenticated original Preview required.'});return;}

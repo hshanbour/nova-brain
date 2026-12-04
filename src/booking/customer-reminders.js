@@ -1,4 +1,5 @@
 import {reminderEmail} from '../email/sharp-cuts-reminder.js';
+import {CUSTOMER_PUBLIC_ORIGIN} from '../http/customer-public-surface.js';
 import {randomBytes,createHash,createHmac} from 'node:crypto';
 const SCOPE='sharp_cuts_reminder_reviews_v1',PROJECT='sharp-cuts-web';
 const digest=v=>createHash('sha256').update(v).digest('hex');
@@ -18,8 +19,8 @@ export function createCustomerReminders({storage,ownerId,workflow,operations,mod
   if(p.job?.status==='blocked')return patch(row,{lastError:p.job.reason||p.job.result?.reason||'provider_readback_pending'});
   return row;
  }
- const view=row=>{const m=row.metadata;return{testOnly:true,customer:'Isolated test customer',readOnly:m.readOnly===true,appointmentId:m.appointmentId,appointment:m.receipt,revision:m.revision,attendance:m.attendance||'not_confirmed',cancelled:m.receipt.cancelled,expiresAt:m.expiresAt,pending:m.pending?{kind:m.pending.kind}:null,prepared:m.prepared?{action:m.prepared.action,proposalId:m.prepared.proposalId}:null,lastResult:m.lastResult||null,error:m.lastError||null,sendingEnabled:false};};
- function presentation(row,token){const link='https://nova-test-project-git-codex-combine-ede5f3-hamodehshanbour-6196.vercel.app/customer-reminder.html#token='+token;return{token,...view(row),link,email:reminderEmail({appointment:row.metadata.receipt,link})};}
+ const view=row=>{const m=row.metadata;return{testOnly:true,customer:m.receipt.customer?.name||'Isolated test customer',readOnly:m.readOnly===true,appointmentId:m.appointmentId,appointment:Object.fromEntries(Object.entries(m.receipt).filter(([k])=>k!=='customer')),revision:m.revision,attendance:m.attendance||'not_confirmed',cancelled:m.receipt.cancelled,expiresAt:m.expiresAt,pending:m.pending?{kind:m.pending.kind}:null,prepared:m.prepared?{action:m.prepared.action,proposalId:m.prepared.proposalId}:null,lastResult:m.lastResult||null,error:m.lastError||null,sendingEnabled:false};};
+ function presentation(row,token){const link=CUSTOMER_PUBLIC_ORIGIN+'/customer-reminder.html#token='+token;return{token,...view(row),link,email:reminderEmail({appointment:row.metadata.receipt,link})};}
  return{
   async issue({proposalId,readOnly=false}){const p=await workflow.review(proposalId);if(!p.testOnly||p.state!=='verified'||!p.receipt||(p.receipt.cancelled&&!readOnly))throw fail('verified_active_isolated_test_required');const bindingId='reminder_binding_'+digest(p.receipt.appointmentId);let binding=await get(bindingId);if(binding?.metadata?.activeGrant){const existing=await get(binding.metadata.activeGrant);if(!existing?.metadata?.nonce)throw fail('reminder_link_already_issued_use_existing_preview');const token=tokenFor(existing.metadata.nonce);const row=await load(token);if(row.metadata.readOnly!==!!readOnly)throw fail('reminder_scope_change_forbidden');return presentation(row,token);}if(!binding)binding=await storage.createAutonomyTask({id:bindingId,ownerId,projectId:PROJECT,title:'Reminder appointment binding',objective:'One active capability per isolated test appointment',taskType:'reminder_binding',maxSteps:1,maxRetries:0,metadata:{scope:SCOPE,activeGrant:null}});const nonce=randomBytes(32).toString('hex'),token=tokenFor(nonce),id='reminder_'+digest(token);const row=await storage.createAutonomyTask({id,ownerId,projectId:PROJECT,title:'Isolated customer reminder review',objective:'Unsent; exact owner-approved test appointment only',taskType:'reminder_review',maxSteps:1,maxRetries:0,metadata:{scope:SCOPE,bindingId,nonce,readOnly:readOnly===true,testOnly:true,customerRef:'synthetic:'+randomBytes(16).toString('hex'),proposalId:p.id,appointmentId:p.receipt.appointmentId,receipt:p.receipt,revision:1,expiresAt:new Date(clock()+24*3600000).toISOString(),requests:{},sendingEnabled:false}});await patch(binding,{activeGrant:id});return presentation(row,token);},
   async review(token){return view(await sync(await load(token)));},
@@ -44,7 +45,7 @@ export function createCustomerReminders({storage,ownerId,workflow,operations,mod
    if(input.action==='commit'){
     if(input.confirmed!==true||!m.prepared)throw fail('final_confirmation_required');const p=await workflow.confirmation(m.prepared.proposalId);if(p.state!=='awaiting_confirmation'||p.original?.appointmentId!==m.appointmentId)throw fail('exact_appointment_review_required');
     row=await patch(row,{pending:{kind:m.prepared.action,proposalId:p.id,requestId},requests:{...m.requests,[requestId]:{state:'pending',fingerprint}},lastError:null});
-    const dispatched=await workflow.confirm({proposalId:p.id,confirmation:p.confirmation,approval:'ONE_ISOLATED_WALK_IN_NO_MESSAGES'});row=await patch(row,{pending:{...row.metadata.pending,jobId:dispatched.jobId}});return view(row);
+    const dispatched=await workflow.confirm({proposalId:p.id,confirmation:p.confirmation,approval:p.details.customer?'ONE_OWNER_CUSTOMER_TEST':'ONE_ISOLATED_WALK_IN_NO_MESSAGES'});row=await patch(row,{pending:{...row.metadata.pending,jobId:dispatched.jobId}});return view(row);
    }
    throw fail('reminder_action_invalid');
   },

@@ -5,7 +5,7 @@ const PROJECT='sharp-cuts-web', SCOPE='sharp_cuts_booking_proposals_v1';
 const samePrincipal=(a,b)=>a===bookingPrincipal(b);
 // Durable proposals are separate from model output. Only this service can put
 // a write into the executor queue; a conversational "yes" alone is not a grant.
-export function createFreshaBookingWorkflow({storage,ownerId,operations,clock=Date.now}) {
+export function createFreshaBookingWorkflow({storage,ownerId,operations,ownerCustomerTest,clock=Date.now}) {
   const get=id=>storage.getAutonomyTask(id,ownerId);
   const scoped=t=>t?.ownerId===ownerId&&t.projectId===PROJECT&&t.metadata?.connectedExecution===SCOPE;
   async function owned(id,principal){const t=await get(id);if(!scoped(t)||!samePrincipal(t.metadata.principal,principal))throw fail('booking_access_denied');return t;}
@@ -33,6 +33,8 @@ export function createFreshaBookingWorkflow({storage,ownerId,operations,clock=Da
         if(input.service&&input.service!==original.service)throw fail('reschedule_preserves_service');
       }
       const details=action==='cancel'?Object.fromEntries(['date','time','service','barber','durationMinutes','start','end','locationId'].map(k=>[k,original[k]])):exactBookingDetails({...input,service:original?.service||input.service,barber:input.barber||original?.barber},status.catalogue,clock);
+      if(original?.customer)details.customer=original.customer;
+      else if(action==='create'&&input.ownerCustomerTest===true){if(!ownerCustomerTest)throw fail('owner_customer_test_not_configured');details.customer=await ownerCustomerTest.customer();}
       const id='fresha_proposal_'+hash([who,input.requestId]).slice(0,40),old=await get(id);
       if(old){if(!scoped(old)||old.metadata.principal!==who||hash(old.metadata.details)!==hash(details)||old.metadata.action!==action)throw fail('duplicate_request_conflict');return view(await current(old,principal));}
       const t=await store(id,{principal:who,action,details,original,rootId,testOnly:true,state:'preparing',expiresAt:new Date(clock()+10*60000).toISOString()});
@@ -50,7 +52,8 @@ export function createFreshaBookingWorkflow({storage,ownerId,operations,clock=Da
       }
       if(m.state!=='awaiting_confirmation'||Date.parse(m.expiresAt)<=clock())throw fail('fresh_provider_proposal_required');
       if(confirmation!==hash({id:t.id,action:m.action,details:m.details}))throw fail('exact_details_confirmation_required');
-      if(approval!=='ONE_ISOLATED_WALK_IN_NO_MESSAGES')throw fail('new_live_calendar_test_approval_required');
+      if(approval!==(m.details.customer?'ONE_OWNER_CUSTOMER_TEST':'ONE_ISOLATED_WALK_IN_NO_MESSAGES'))throw fail('new_live_calendar_test_approval_required');
+      if(m.details.customer&&m.action==='create')await ownerCustomerTest.claim(t.id);
       if((await operations.status()).paused)throw fail('booking_paused');
       // CAS fences concurrent confirmations. Deterministic job ID allows recovery
       // after a server crash between persisting consent and enqueueing the job.

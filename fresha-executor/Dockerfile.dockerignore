@@ -9,6 +9,10 @@
 !src/booking/fresha-browser-operations.js
 !src/booking/fresha-booking-browser.js
 !src/booking/fresha-booking-policy.js
+!src/booking/fresha-date-control.js
+!src/booking/fresha-creation-reconciliation.js
+!src/booking/fresha-telemetry.js
+!src/booking/fresha-notification-safety.js
 !src/autonomy/
 !src/autonomy/local-worker-client.js
 !fresha-executor/

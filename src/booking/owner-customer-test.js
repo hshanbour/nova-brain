@@ -1,0 +1,21 @@
+import {bookingError as fail,bookingHash} from './fresha-booking-policy.js';
+const ID='sharp_cuts_owner_customer_test_20261204',SCOPE='owner_customer_test_v1';
+// This is an owner-controlled acceptance grant, not general customer identity.
+// A different WhatsApp number is never inferred to own a Fresha record.
+export function createOwnerCustomerTest({storage,ownerId,clock=Date.now}) {
+ const get=()=>storage.getAutonomyTask(ID,ownerId);
+ function validate(row){if(row?.ownerId!==ownerId||row.projectId!=='sharp-cuts-web'||row.metadata?.scope!==SCOPE||Date.parse(row.metadata.expiresAt)<=clock())throw fail('owner_customer_test_not_configured');return row.metadata;}
+ return {
+  async configure(input){
+   if(input.confirmation!=='VERIFIED_EXISTING_OWNER_CUSTOMER_ONLY'||!/^\d{4,20}$/.test(input.customerId||'')||!/^\S+@\S+\.\S+$/.test(input.email||'')||!/^\+\d{10,15}$/.test(input.mobile||'')||!/^\+\d{10,15}$/.test(input.whatsapp||'')||!input.name||input.name.length>100)throw fail('verified_customer_details_required');
+   const customer={id:input.customerId,name:input.name,email:input.email.toLowerCase(),mobile:input.mobile};
+   const previous=await get();if(previous){const m=validate(previous);if(bookingHash(m.customer)!==bookingHash(customer)||m.whatsapp!==input.whatsapp)throw fail('customer_test_binding_change_requires_review');if(input.notificationsApproved===true&&!m.notificationsApproved){if(m.rootProposalId)throw fail('submitted_customer_test_cannot_change');const updated=await storage.updateAutonomyTask(ID,ownerId,{metadata:{...m,notificationsApproved:true}},previous.stateVersion);if(!updated)throw fail('customer_test_confirmation_conflict');}return this.review();}
+   await storage.createAutonomyTask({id:ID,ownerId,projectId:'sharp-cuts-web',title:'Owner-only customer acceptance test',objective:'One new appointment only; unrelated bookings, bulk sends and historical queues remain held.',taskType:'owner_customer_test',maxSteps:1,maxRetries:0,metadata:{scope:SCOPE,customer,whatsapp:input.whatsapp,notificationsApproved:input.notificationsApproved===true,evidence:'Existing Fresha client profile verified in signed-in account; owner authorised customer-only test',createdAt:new Date(clock()).toISOString(),expiresAt:new Date(clock()+48*3600000).toISOString(),rootProposalId:null}});
+   return this.review();
+  },
+  async review(){const row=await get();if(!row)return{configured:false};return{configured:true,...validate(row)};},
+  async customer(){const m=validate(await get());return{...m.customer,notificationsApproved:m.notificationsApproved,notificationPolicy:"email_only_no_sms"};},
+  async activateWhatsApp(){const row=await get(),m=validate(row);if(!m.notificationsApproved)throw fail('customer_notification_destination_approval_required');if(m.whatsappStartedAt)return this.review();const saved=await storage.updateAutonomyTask(ID,ownerId,{metadata:{...m,whatsappStartedAt:new Date(clock()).toISOString(),whatsappExpiresAt:new Date(Math.min(Date.parse(m.expiresAt),clock()+24*3600000)).toISOString()}},row.stateVersion);if(!saved)throw fail('customer_test_confirmation_conflict');return this.review();},
+  async claim(proposalId){const row=await get(),m=validate(row);if(!m.notificationsApproved)throw fail('customer_notification_destination_approval_required');if(m.rootProposalId&&m.rootProposalId!==proposalId)throw fail('single_customer_test_already_claimed');if(m.rootProposalId)return;const saved=await storage.updateAutonomyTask(ID,ownerId,{metadata:{...m,rootProposalId:proposalId}},row.stateVersion);if(!saved)throw fail('customer_test_confirmation_conflict');},
+ };
+}

@@ -24,4 +24,20 @@ export function senderRestriction(receipt){
     explanation:plan?'Sender rejected this sending request with type=plan. The exact counter and scope are not established; the monthly campaign allowance does not establish permission for this request.':'Sender rejected this request with HTTP 429.',
     nextAction:plan?'Await Sender clarification before another test. The displayed deadline is a conservative hold, not a guarantee that sending will be permitted.':'Respect every supplied cooldown and reconcile the previous outcome before an authorised retry.'};
 }
-export const withSenderRestriction=receipt=>receipt?{...receipt,restriction:senderRestriction(receipt)}:null;
+export const SENDER_SUPPORT_POLICY=Object.freeze({
+  source:'Sender support — Lucas, 4 December 2026 16:23 GMT',
+  effectiveEvidenceAt:'2026-12-04T16:23:00.000Z',
+  scope:'API requests across standard endpoints on the account token',
+  requestsPerMinute:60,reset:'Every minute',maximumRetryAfterSeconds:60,
+  endpointSpecificAllowanceRemoved:true,extendedCooldownRemoved:true,
+  deliveryVerified:false,campaignLaunchApproved:false,
+});
+export const withSenderRestriction=receipt=>{
+ if(!receipt)return null;
+ const restriction=senderRestriction(receipt);
+ if(restriction&&Date.parse(receipt.checkedAt)<Date.parse(SENDER_SUPPORT_POLICY.effectiveEvidenceAt)){
+  restriction.historical=true;
+  restriction.nextAction='Sender has since confirmed revised limits: 60 API requests per minute, shared across standard endpoints. This is a historical rejection, not a current sending probe. Preserve this receipt; a separately authorised send must still reconcile duplicates and honour any new Retry-After.';
+ }
+ return{...receipt,restriction,currentProviderGuidance:SENDER_SUPPORT_POLICY};
+};

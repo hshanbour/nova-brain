@@ -10,7 +10,7 @@ const safeId=value=>typeof value==="string"&&/^[A-Za-z0-9_-]{2,80}$/.test(value)
 export const SHARP_CUTS_SENDER_PLAN=Object.freeze({
   provider:"Sender.net",
   plan:"Free Forever",
-  planEvidence:"Authenticated Sender billing verified Free Forever on 20 November 2026. Monthly allowance does not establish endpoint sending permission; a separate type=plan rejection is under investigation.",
+  planEvidence:"Authenticated Sender billing verified Free Forever on 20 November 2026. Sender support (Lucas, 4 December 16:23 GMT) confirms revised limits: 60 API requests/minute shared across standard endpoints, with minute resets and no extended cooldown. The historical type=plan rejection remains recorded; a new send still needs its own receipt.",
   monthlyCostGbp:0,
   subscriberLimit:2500,
   monthlyEmailLimit:15000,
@@ -244,6 +244,12 @@ export function createSenderMarketingClient({config,fetchImpl=globalThis.fetch,t
       const response=await request('/message/send',{method:'POST',idempotencyKey:authority.idempotencyKey,body:{from:{email:config.fromEmail,name:'Sharp Cuts'},to:{email:recipient,name:'Sharp Cuts owner'},subject,text,html:previewHtml,headers:{charset:'utf-8','Reply-To':config.fromEmail}}});
       if(response?.success!==true||typeof response.emailId!=='string')throw safeProviderError(502);
       return {accepted:true,status:'submitted',provider:'Sender.net',messageId:response.emailId,recipient,customerContacts:0,subscriberUploads:0};
+    },
+    async sendAppointmentReminder({recipient,subject,html,text},{authority}={}){
+      if(authority?.operation!=='owner_customer_reminder'||authority.projectId!=='sharp-cuts-web'||authority.recipient!==recipient||!/^\d{4,20}$/.test(authority.customerId||'')||!/^\d{4,20}$/.test(authority.appointmentId||'')||authority.contentHash!==digest(html)||!/^owner_reminder_email_[a-f0-9]{64}$/.test(authority.idempotencyKey||''))throw Object.assign(Error('Exact owner reminder authority required.'),{code:'sender_reminder_authority_required'});
+      const response=await request('/message/send',{method:'POST',idempotencyKey:authority.idempotencyKey,body:{from:{email:config.fromEmail,name:'Sharp Cuts'},to:{email:recipient},subject,text,html,headers:{charset:'utf-8','Reply-To':config.fromEmail}}});
+      if(response?.success!==true||typeof response.emailId!=='string')throw safeProviderError(502);
+      return{accepted:true,status:'submitted',provider:'Sender.net',messageId:response.emailId,recipient,subscriberUploads:0};
     },
     async sendOwnerTest({recipient=SHARP_CUTS_SENDER_PLAN.accountMailbox,subject="Nova Sender integration test — no action required"}={}, {authority}={}){
       if(!authority||authority.operation!=="send_owner_test"||authority.projectId!=="sharp-cuts-web"||authority.recipient!==recipient||recipient!==SHARP_CUTS_SENDER_PLAN.accountMailbox)throw Object.assign(new Error("Exact owner-test authority is required."),{code:"sender_test_authority_required",statusCode:403});
