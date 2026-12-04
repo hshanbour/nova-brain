@@ -14,7 +14,9 @@ export function createFreshaBookingBrowser({context,root,verifyBusiness,clock=Da
  async function save(id,data){await mkdir(dir,{recursive:true,mode:0o700});const path=join(dir,id+'.json');await writeFile(path+'.tmp',JSON.stringify(data),{mode:0o600});await rename(path+'.tmp',path);}
  async function open(date){const p=await context.newPage();p.setDefaultTimeout(15000);await p.goto(calendar(date),{waitUntil:'domcontentloaded'});origin(p);await p.getByRole('button',{name:'Add',exact:true}).waitFor();return p;}
  async function available(p,d,{select=false}={}){
-  await p.getByRole('button',{name:'Add',exact:true}).click();await p.getByRole('button',{name:'Appointment',exact:true}).click();await p.getByText('View available times',{exact:true}).click();await p.getByRole('button',{name:d.service,exact:true}).click();await p.getByRole('button',{name:'Continue',exact:true}).click();await p.getByRole('button',{name:'Any team member',exact:true}).click();await p.getByRole('button',{name:d.barber,exact:true}).click();await p.getByRole('button',{name:d.date,exact:true}).waitFor();
+  await p.getByRole('button',{name:'Add',exact:true}).click();await p.getByRole('button',{name:'Appointment',exact:true}).click();
+  const service=p.getByRole('button',{name:d.service,exact:true});await service.or(p.getByText('View available times',{exact:true})).first().waitFor();if(!await service.isVisible())await p.getByText('View available times',{exact:true}).click();
+  await service.click();await p.getByRole('button',{name:'Continue',exact:true}).click();await p.getByRole('button',{name:'Any team member',exact:true}).click();await p.getByRole('button',{name:d.barber,exact:true}).click();await p.getByRole('button',{name:d.date,exact:true}).waitFor();
   const dialog=p.getByRole('dialog',{name:'Select a time',exact:true}),slots=dialog.getByText(/^\d{1,2}:\d{2}\s*(am|pm)$/i),empty=dialog.getByText(/^(?:No available times|No times available|No availability|Fully booked)(?:[.!]?| for .+| on .+)$/i);
   await slots.first().or(empty).first().waitFor();const labels=(await slots.allTextContents()).map(t=>t.trim().replace(/\s+/g,' ').toLowerCase());if(!labels.includes(d.time))throw Error('slot_unavailable_original_unchanged');
   if(!select)return;
@@ -23,7 +25,7 @@ export function createFreshaBookingBrowser({context,root,verifyBusiness,clock=Da
   if(!found)throw Error('time_control_needs_inspection');await dialog.getByRole('button',{name:'Continue',exact:true}).click();await p.getByRole('button',{name:'Save',exact:true}).waitFor();
  }
  async function validateForm(p,d){origin(p);const dialog=p.getByRole('dialog').last(),text=await dialog.innerText();
-  if(!text.includes(d.service.trim())||!text.includes(d.barber)||!text.includes(`${d.durationMinutes}m`)||!text.includes('Or leave empty for walk-ins'))throw Error('booking_form_mismatch');
+  if(!text.includes(d.service.trim())||!text.includes(d.barber)||!text.includes(`${d.durationMinutes}m`)||!/or leave empty for walk-ins/i.test(text))throw Error('booking_form_mismatch');
   await dialog.getByText(`${d.time} • ${d.durationMinutes}m • ${d.barber}`,{exact:true}).waitFor();
   if(conflict(text))throw Error('slot_conflict_original_unchanged');
   if(await dialog.getByRole('checkbox').count())throw Error('notification_controls_require_inspection');

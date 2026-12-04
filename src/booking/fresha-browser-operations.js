@@ -17,12 +17,20 @@ export function createFreshaBrowserOperations({context,root,verifyBusiness}){
  if(!/^20\d{2}-\d{2}-\d{2}$/.test(date))throw Error('invalid_date');
  stage='calendar';p=await context.newPage();p.setDefaultTimeout(12000);p.setDefaultNavigationTimeout(30000);await p.goto(origin+'/calendar?date='+date+'&view=day&location_id='+LOCATION+'&calendar_selected_resources=e-working',{waitUntil:'domcontentloaded'});
  const u=new URL(p.url());if(u.origin!==origin||u.searchParams.get('location_id')!==LOCATION)throw Error('wrong_calendar');
- stage='add_menu';await p.getByRole('button',{name:'Add',exact:true}).click();stage='appointment_menu';await p.getByRole('button',{name:'Appointment',exact:true}).click();stage='available_times';await p.getByText('View available times',{exact:true}).click();
+ stage='add_menu';await p.getByRole('button',{name:'Add',exact:true}).click();stage='appointment_menu';await p.getByRole('button',{name:'Appointment',exact:true}).click();stage='available_times';
+ // Inspect only the new, unsaved appointment drawer. Never export the calendar
+ // or an existing customer's booking as troubleshooting data.
+ if(new URL(p.url()).pathname.includes('new-appointment'))await writeFile(join(root,'new-appointment-controls.txt'),await p.getByRole('dialog').last().ariaSnapshot(),{mode:0o600});
+ // Fresha's December drawer opens directly on services; November first
+ // required View available times. Accept only either observed UI state.
+ const serviceControl=p.getByRole('button',{name:'Haircut (no beard trim )',exact:true});
+ await serviceControl.or(p.getByText('View available times',{exact:true})).first().waitFor();
+ if(!await serviceControl.isVisible())await p.getByText('View available times',{exact:true}).click();
  stage='service_selector';const dialog=p.getByRole('dialog').last();await dialog.getByRole('button',{name:'Haircut (no beard trim )',exact:true}).waitFor();
  if(operation==='catalogue'){
  const serviceSnapshot=await dialog.ariaSnapshot();await writeFile(join(root,'service-selector.txt'),serviceSnapshot,{mode:0o600});
  const services=readFreshaSelector(serviceSnapshot);
- await dialog.getByRole('button',{name:'Haircut (no beard trim )',exact:true}).click();await p.getByRole('button',{name:'Continue',exact:true}).click();await p.getByRole('button',{name:'Any team member',exact:true}).click();const hamood=p.getByRole('button',{name:'Hamood',exact:true});await hamood.waitFor();let team=hamood;for(let depth=0;depth<6;depth++){team=team.locator('..');if(await team.getByRole('button',{name:'Any team member',exact:true}).count()===1&&await team.getByRole('button',{name:'Hamood',exact:true}).count()===1&&await team.getByRole('button').count()<=12)break;}await writeFile(join(root,'team-selector.txt'),await team.ariaSnapshot(),{mode:0o600});const staff=readFreshaSelector(await team.ariaSnapshot(),{team:true});return{state:'catalogue_read',services,staff};
+ stage='service_continue';await dialog.getByRole('button',{name:'Haircut (no beard trim )',exact:true}).click();await p.getByRole('button',{name:'Continue',exact:true}).or(p.getByRole('button',{name:'Save',exact:true})).first().waitFor();await writeFile(join(root,'service-chosen-controls.txt'),await p.getByRole('dialog').last().ariaSnapshot(),{mode:0o600});await p.getByRole('button',{name:'Continue',exact:true}).click();stage='team_selector';await p.getByRole('button',{name:'Any team member',exact:true}).click();const hamood=p.getByRole('button',{name:'Hamood',exact:true});await hamood.waitFor();let team=hamood;for(let depth=0;depth<6;depth++){team=team.locator('..');if(await team.getByRole('button',{name:'Any team member',exact:true}).count()===1&&await team.getByRole('button',{name:'Hamood',exact:true}).count()===1&&await team.getByRole('button').count()<=12)break;}await writeFile(join(root,'team-selector.txt'),await team.ariaSnapshot(),{mode:0o600});const staff=readFreshaSelector(await team.ariaSnapshot(),{team:true});return{state:'catalogue_read',services,staff};
  }
  if(operation!=='availability')throw Error('unsupported_operation');
  await dialog.getByRole('button',{name:request.service,exact:true}).click();await p.getByRole('button',{name:'Continue',exact:true}).click();await p.getByRole('button',{name:'Any team member',exact:true}).click();await p.getByRole('button',{name:request.barber,exact:true}).click();await p.getByRole('button',{name:date,exact:true}).waitFor({timeout:10000});
