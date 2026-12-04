@@ -322,6 +322,17 @@ export function createGmailService({
       await storage.appendActivity({ ownerId, projectId: context.projectId || null, runId: context.runId || null, action: "gmail_thread_read_completed", tool: "gmail_thread_read", status: "completed", summary: "Read a Gmail thread.", metadata: { threadId, messageCount: messages.length } });
       return { id: thread.id, messages };
     },
+    async readCustomerReply({messageId}) {
+      const item=await gmailJson(`/messages/${encodeURIComponent(gmailId(messageId,'message ID'))}?format=full`,{},'customer reply read');
+      const headers=item.payload?.headers||[];
+      // Only Google's first receiving authentication verdict is considered.
+      // This is additional evidence, not authority to change an appointment.
+      const auth=headers.find(h=>h.name.toLowerCase()==='authentication-results')?.value||'';
+      const m=extractMessage(item.payload);
+      const auto=headers.find(h=>h.name.toLowerCase()==='auto-submitted')?.value||'no';
+      const automated=auto.trim().toLowerCase()!=='no'||headers.some(h=>h.name.toLowerCase()==='precedence'&&/bulk|list|junk/i.test(h.value));
+      return{...m,id:item.id,threadId:item.threadId,automated,receivedAt:new Date(Number(item.internalDate)).toISOString(),authentication:{google:/^mx\.google\.com;/i.test(auth.trim()),dmarcPass:/\bdmarc=pass\b/i.test(auth),dkimPass:/\bdkim=pass\b/i.test(auth),fromDomain:(/header\.from=([^;\s]+)/i.exec(auth)||[])[1]||null}};
+    },
     async prepareDraft(input, context = {}) {
       const draft = normalizeDraft(input);
       return persistDraft(draft, context, "gmail_draft_prepare");

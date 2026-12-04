@@ -245,9 +245,15 @@ export function createSenderMarketingClient({config,fetchImpl=globalThis.fetch,t
       if(response?.success!==true||typeof response.emailId!=='string')throw safeProviderError(502);
       return {accepted:true,status:'submitted',provider:'Sender.net',messageId:response.emailId,recipient,customerContacts:0,subscriberUploads:0};
     },
-    async sendAppointmentReminder({recipient,subject,html,text},{authority}={}){
+    async sendAppointmentReminder({recipient,subject,html,text,replyTo},{authority}={}){
       if(authority?.operation!=='owner_customer_reminder'||authority.projectId!=='sharp-cuts-web'||authority.recipient!==recipient||!/^\d{4,20}$/.test(authority.customerId||'')||!/^\d{4,20}$/.test(authority.appointmentId||'')||authority.contentHash!==digest(html)||!/^owner_reminder_email_[a-f0-9]{64}$/.test(authority.idempotencyKey||''))throw Object.assign(Error('Exact owner reminder authority required.'),{code:'sender_reminder_authority_required'});
-      const response=await request('/message/send',{method:'POST',idempotencyKey:authority.idempotencyKey,body:{from:{email:config.fromEmail,name:'Sharp Cuts'},to:{email:recipient},subject,text,html,headers:{charset:'utf-8','Reply-To':config.fromEmail}}});
+      const response=await request('/message/send',{method:'POST',idempotencyKey:authority.idempotencyKey,body:{from:{email:config.fromEmail,name:'Sharp Cuts'},to:{email:recipient},subject,text,html,headers:{charset:'utf-8','Reply-To':replyTo==='novadigitalservicesuk@gmail.com'?replyTo:config.fromEmail}}});
+      if(response?.success!==true||typeof response.emailId!=='string')throw safeProviderError(502);
+      return{accepted:true,status:'submitted',provider:'Sender.net',messageId:response.emailId,recipient,subscriberUploads:0};
+    },
+    async sendCustomerReply({recipient,subject,html,text},{authority}={}){
+      if(recipient!=='hamodehshanbour@yahoo.com'||authority?.operation!=='owner_customer_reply'||authority.projectId!=='sharp-cuts-web'||authority.recipient!==recipient||!/^\d{4,20}$/.test(authority.customerId||'')||!/^\d{4,20}$/.test(authority.appointmentId||'')||authority.contentHash!==digest(html)||!/^owner_customer_reply_[a-f0-9]{64}$/.test(authority.idempotencyKey||''))throw Object.assign(Error('Exact owner customer reply authority required.'),{code:'sender_customer_reply_authority_required'});
+      const response=await request('/message/send',{method:'POST',idempotencyKey:authority.idempotencyKey,body:{from:{email:config.fromEmail,name:'Sharp Cuts'},to:{email:recipient},subject,text,html,headers:{charset:'utf-8','Reply-To':'novadigitalservicesuk@gmail.com'}}});
       if(response?.success!==true||typeof response.emailId!=='string')throw safeProviderError(502);
       return{accepted:true,status:'submitted',provider:'Sender.net',messageId:response.emailId,recipient,subscriberUploads:0};
     },

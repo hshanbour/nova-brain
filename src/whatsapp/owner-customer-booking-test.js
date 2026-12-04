@@ -8,7 +8,19 @@ const isStop=s=>/^\s*(stop|unsubscribe|quit|end)\s*[.!]?\s*$/i.test(s);
 export function createOwnerCustomerBookingTest({storage,ownerId,config,binding,conversation,workflow,operations,clock=Date.now,fetchImpl=globalThis.fetch}){
  const stamp=()=>new Date(clock()).toISOString();
  async function patch(row,metadata){const r=await storage.updateAutonomyTask(row.id,ownerId,{metadata:{...row.metadata,...metadata}},row.stateVersion);if(!r)throw Error('customer_test_turn_conflict');return r;}
- async function held(g){const contact=createHmac('sha256',config.sharpCutsWhatsApp.identityKeyBytes).update('sharp-cuts-web:'+g.whatsapp).digest('hex');return(await storage.listHeldWhatsAppInbound(ownerId,PREFIX)).filter(r=>r.contactId===contact&&Date.parse(r.createdAt)>=Date.parse(g.whatsappStartedAt)&&clock()-Date.parse(r.createdAt)<24*3600000).sort((a,b)=>Date.parse(a.createdAt)-Date.parse(b.createdAt)||a.messageSid.localeCompare(b.messageSid));}
+ async function held(g){
+  const contact=createHmac('sha256',config.sharpCutsWhatsApp.identityKeyBytes).update('sharp-cuts-web:'+g.whatsapp).digest('hex');
+  const rows=(await storage.listHeldWhatsAppInbound(ownerId,PREFIX)).filter(r=>r.contactId===contact&&Date.parse(r.createdAt)>=Date.parse(g.whatsappStartedAt)&&clock()-Date.parse(r.createdAt)<24*3600000);
+  const accepted=[];
+  for(const r of rows){
+   const input=(await storage.getActivity('wa-input-'+hash(r.messageSid),ownerId))?.metadata;
+   const sentAt=Date.parse(input?.providerSentAt||'');
+   // A delayed callback from the abandoned test must not seed this conversation.
+   if(g.testRunId&&(!Number.isFinite(sentAt)||sentAt<Math.floor(Date.parse(g.whatsappStartedAt)/1000)*1000))continue;
+   accepted.push({...r,providerSentAt:Number.isFinite(sentAt)?sentAt:Date.parse(r.createdAt)});
+  }
+  return accepted.sort((a,b)=>a.providerSentAt-b.providerSentAt||Date.parse(a.createdAt)-Date.parse(b.createdAt)||a.messageSid.localeCompare(b.messageSid));
+ }
  const taskFor=r=>storage.getAutonomyTask('owner_customer_wa_turn_'+hash(r.messageSid),ownerId);
  const textFor=r=>storage.getWhatsAppMessage({ownerId,conversationId:r.conversationId,messageId:'whatsapp-user-'+hash(r.messageSid).slice(0,40)});
  async function consumeMerged(records,latestRef){for(const r of records){if(hash(r.messageSid)===latestRef)continue;const claim=await storage.claimNextWhatsAppInbound({ownerId,workerId:'owner-customer-coalescer',leaseMs:30000,conversationPrefix:PREFIX,messageSid:r.messageSid});if(claim)await storage.finishWhatsAppInbound({messageSid:r.messageSid,ownerId,workerId:claim.leaseOwner,leaseToken:claim.leaseToken,status:'awaiting_owner_review',errorCode:'merged_into_customer_turn'});}}
@@ -16,8 +28,8 @@ export function createOwnerCustomerBookingTest({storage,ownerId,config,binding,c
  return{
  async tick(){
   const g=await binding.review().catch(()=>({configured:false}));if(!g.configured||!g.whatsappStartedAt||Date.parse(g.whatsappExpiresAt)<=clock())return{worked:false,reason:'owner_customer_test_held'};
-  let rows=await held(g);if(!rows.length)return{worked:false};let state=await storage.getAutonomyTask(STATE,ownerId);
-  if(!state)state=await storage.createAutonomyTask({id:STATE,ownerId,projectId:'sharp-cuts-web',title:'Owner customer WhatsApp test',objective:'Fresh owner-only conversation; historical queue held.',taskType:'customer_test_conversation',maxRetries:0,maxSteps:1,metadata:{conversationId:'sharp-cuts-booking-preview-'+randomUUID(),proposalId:null,processed:[],latest:null}});
+  let rows=await held(g);if(!rows.length)return{worked:false};const stateId=g.testRunId?STATE+'_'+g.testRunId:STATE;let state=await storage.getAutonomyTask(stateId,ownerId);
+  if(!state)state=await storage.createAutonomyTask({id:stateId,ownerId,projectId:'sharp-cuts-web',title:'Owner customer WhatsApp test',objective:'Fresh owner-only conversation; historical queue held.',taskType:'customer_test_conversation',maxRetries:0,maxSteps:1,metadata:{conversationId:'sharp-cuts-booking-preview-'+randomUUID(),proposalId:null,processed:[],latest:null}});
   if(state.metadata.processed.length>=20||state.metadata.stopped)return{worked:false,reason:'owner_test_limit_or_optout'};
   // A submitted calendar action is always reconciled before newer requests.
   // Otherwise combine all consecutive queued input; don't send an older question.
@@ -53,7 +65,15 @@ export function createOwnerCustomerBookingTest({storage,ownerId,config,binding,c
     }else{
      state=await patch(state,{offer:null});response=await conversation.turn({message:combined,messageParts:messages.map(m=>m.content),conversationId:state.metadata.conversationId,requestId:'owner-wa:'+ref,testOnly:true,ownerCustomerTest:true,proposalId:pId});
      // A model interpretation never grants authority to a stale typed Confirm.
-     if(response.plan?.intent==='confirm')response={message:'Please use Confirm on the latest appointment details, or tell me what you would like to change.',plan:{intent:'enquiry'}};
+     if(response.plan?.intent==='confirm'){
+      const plan=response.plan,unchanged=['service','barber','date','time'].every(k=>!plan[k]||plan[k]===p?.details?.[k]);
+      const clear=(plan.clearFields||[]).length>0,conditional=/\b(?:but|unless|if|instead|not|don't|change)\b/i.test(last);
+      if(plan.explicitConfirmation===true&&validOffer&&noNewDetails&&unchanged&&!clear&&!conditional&&!button){
+       task=await patch(task,{confirmationAttempt:{proposalId:p.id,offerToken:offer.token,at:stamp(),source:'customer_semantic_confirmation'}});
+       const c=await workflow.confirmation(p.id),dispatched=await workflow.confirm({proposalId:p.id,confirmation:c.confirmation,approval:'ONE_OWNER_CUSTOMER_TEST'});
+       response={proposalId:p.id,jobId:dispatched.jobId,plan:{intent:'confirm'}};task=await patch(task,{writeSubmitted:true});
+      }else response={message:'Please confirm the latest appointment details, or tell me what you would like to change.',plan:{intent:'enquiry'}};
+     }
     }
    }catch(e){
     if(task.metadata.confirmationAttempt){const q=await workflow.review(task.metadata.confirmationAttempt.proposalId);if(['submitted','verified'].includes(q.state)){response={proposalId:q.id,jobId:q.jobId,plan:{intent:'confirm'}};task=await patch(task,{writeSubmitted:true});}else{task=await patch(task,{confirmationAttempt:null});response={message:'I could not complete that confirmation. No booking change was submitted. I’ll need to check the time again.',plan:{intent:'enquiry'},error:e.code||'booking_preflight_failed'};}}
@@ -85,10 +105,10 @@ export function createOwnerCustomerBookingTest({storage,ownerId,config,binding,c
   else await patch(state,{latest:{at:stamp(),recordRef:ref,reply,result,timing}});
   return result;
  },
- async reportFailure(error){const row=await storage.getAutonomyTask(STATE,ownerId);if(row)await patch(row,{latest:{at:stamp(),state:'blocked',reason:/^[a-z_]{1,80}$/.test(error.code||error.message||'')?(error.code||error.message):'customer_test_execution_failed'}});},
- async status(){const row=await storage.getAutonomyTask(STATE,ownerId),g=await binding.review(),pending=[],history=[];
+ async reportFailure(error){const g=await binding.review();const row=await storage.getAutonomyTask(g.testRunId?STATE+'_'+g.testRunId:STATE,ownerId);if(row)await patch(row,{latest:{at:stamp(),state:'blocked',reason:/^[a-z_]{1,80}$/.test(error.code||error.message||'')?(error.code||error.message):'customer_test_execution_failed'}});},
+ async status(){const g=await binding.review(),row=await storage.getAutonomyTask(g.testRunId?STATE+'_'+g.testRunId:STATE,ownerId),pending=[],history=[];
   if(g.configured&&g.whatsappStartedAt)for(const r of await held(g)){const ref=hash(r.messageSid),t=await taskFor(r);pending.push({recordRef:ref,receivedAt:r.createdAt,state:t?.metadata.state||'queued',reason:t?.metadata.reason||null,startedAt:t?.metadata.startedAt||null,proposalId:t?.metadata.response?.proposalId||null,jobId:t?.metadata.response?.jobId||null,plan:t?.metadata.response?.plan||null});}
   for(const ref of(row?.metadata.processed||[]).slice(-20)){const t=await storage.getAutonomyTask('owner_customer_wa_turn_'+ref,ownerId);if(t){const events=await deliveryEvidence(storage,ownerId,t.metadata.result?.providerMessageId),delivered=events.filter(e=>['delivered','read'].includes(e.metadata.providerStatus)).sort((a,b)=>Date.parse(a.createdAt)-Date.parse(b.createdAt))[0];history.push({recordRef:ref,state:t.metadata.state,receivedAt:t.metadata.receivedAt||null,startedAt:t.metadata.startedAt,interpretedAt:t.metadata.interpretedAt||null,submittedAt:t.metadata.submittedAt||null,timing:{...t.metadata.timing,deliveryCallbackMs:delivered&&t.metadata.submittedAt?Math.max(0,Date.parse(delivered.createdAt)-Date.parse(t.metadata.submittedAt)):null},deliveryEvidence:delivered?{status:delivered.metadata.providerStatus,callbackReceivedAt:delivered.createdAt}:null,plan:t.metadata.response?.plan||null});}}
-  return{...(row?.metadata||{processed:[],latest:null}),pending,history};}
+  return{testRunId:g.testRunId||null,closed:!!g.whatsappClosedAt,...(row?.metadata||{processed:[],latest:null,proposalId:null}),pending,history};}
  };
 }

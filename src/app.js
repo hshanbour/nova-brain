@@ -1,3 +1,4 @@
+import {createCustomerEmailReplies} from './email/customer-email-replies.js';
 import {createCustomerReminders} from './booking/customer-reminders.js';
 import {createOwnerCustomerTest} from './booking/owner-customer-test.js';
 import {createReminderNotifications} from './booking/reminder-notifications.js';
@@ -226,7 +227,8 @@ export function createApp({
   const mediaAutomation=createMediaAutomationService({storage,socialService,ownerId:OWNER_ID,cloudStore:privateR2,usageGuard:r2UsageGuard,maxApprovedCloudBytes:config.socialMedia.hardQuotaBytes});
   const footageAnalysis=createFootageAnalysisService({modelProvider,socialService,storage,ownerId:OWNER_ID});
   const sharpCutsSender=config.sharpCutsEmail.configured?createSenderMarketingClient({config:config.sharpCutsEmail,fetchImpl:sharpCutsEmailFetchImpl||globalThis.fetch,groupBinding:createSenderGroupBinding({storage,ownerId:OWNER_ID})}):null;
-  const reminderNotifications=createReminderNotifications({storage,ownerId:OWNER_ID,ownerCustomerTest,workflow:bookingWorkflow,reminders:customerReminders,sender:sharpCutsSender});
+  const customerEmailReplies=createCustomerEmailReplies({storage,ownerId:OWNER_ID,binding:ownerCustomerTest,workflow:bookingWorkflow,reminders:customerReminders,gmail:gmailService,sender:sharpCutsSender});
+  const reminderNotifications=createReminderNotifications({storage,ownerId:OWNER_ID,ownerCustomerTest,workflow:bookingWorkflow,reminders:customerReminders,sender:sharpCutsSender,emailReplies:customerEmailReplies});
   const sharpCutsCustomerReader=config.sharpCutsCustomerDatabase.configured?createSharpCutsCustomerReader({config:config.sharpCutsCustomerDatabase}):null;
   const sharpCutsAutomation=createSharpCutsAutomationService({storage,ownerId:OWNER_ID,senderConfig:config.sharpCutsEmail,senderClient:sharpCutsSender,instagramOAuth,customerReader:sharpCutsCustomerReader,whatsappStatusProvider:()=>sharpCutsWhatsAppService.status()});
   registerBusinessPreparationTools(toolRegistry,{storage,ownerId:OWNER_ID,customerReader:sharpCutsCustomerReader,senderClient:sharpCutsSender,senderConfig:config.sharpCutsEmail,whatsapp:sharpCutsWhatsAppService,connected:continuity.connected===true});
@@ -512,6 +514,7 @@ export function createApp({
     customerReminders,
     ownerCustomerTest,
     reminderNotifications,
+    customerEmailReplies,
     ownerCustomerWhatsApp,
     controlledOwnerTest,
     socialService,

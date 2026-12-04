@@ -1,4 +1,5 @@
 import {bookingError as fail,bookingHash} from './fresha-booking-policy.js';
+import {randomUUID} from 'node:crypto';
 const ID='sharp_cuts_owner_customer_test_20261204',SCOPE='owner_customer_test_v1';
 // This is an owner-controlled acceptance grant, not general customer identity.
 // A different WhatsApp number is never inferred to own a Fresha record.
@@ -15,7 +16,16 @@ export function createOwnerCustomerTest({storage,ownerId,clock=Date.now}) {
   },
   async recordReceipt(proposalId,receipt){const row=await get(),m=validate(row);if(!m.rootProposalId||(m.appointmentId?m.appointmentId!==receipt.appointmentId:m.rootProposalId!==proposalId))throw fail("owner_test_appointment_mismatch");if(m.latestObservedAt&&Date.parse(m.latestObservedAt)>=Date.parse(receipt.observedAt))return;const saved=await storage.updateAutonomyTask(ID,ownerId,{metadata:{...m,appointmentId:receipt.appointmentId,currentProposalId:proposalId,latestObservedAt:receipt.observedAt}},row.stateVersion);if(!saved)throw fail("customer_test_receipt_conflict");},
   async review(){const row=await get();if(!row)return{configured:false};return{configured:true,...validate(row)};},
-  async customer(){const m=validate(await get());return{...m.customer,notificationsApproved:m.notificationsApproved,notificationPolicy:"email_only_no_sms"};},
+  async customer(){const m=validate(await get());if(m.whatsappClosedAt)throw fail('owner_customer_test_closed');return{...m.customer,testRunId:m.testRunId||null,notificationsApproved:m.notificationsApproved,notificationPolicy:"email_only_no_sms"};},
+  async assertActive(customer){const m=validate(await get());if(m.whatsappClosedAt||customer.id!==m.customer.id||(customer.testRunId||null)!==(m.testRunId||null))throw fail('customer_test_offer_superseded');},
+  async fresh({confirmation,notificationsRestored}){
+   if(confirmation!=='FRESH_OWNER_CUSTOMER_TEST'||notificationsRestored!==true)throw fail('restored_preferences_confirmation_required');
+   const row=await get(),m=validate(row);if(!m.whatsappClosedAt)throw fail('close_previous_test_first');if(m.rootProposalId||m.appointmentId)throw fail('existing_test_requires_calendar_reconciliation');
+   const id='owner_customer_test_archive_'+(m.testRunId||'legacy');if(!await storage.getAutonomyTask(id,ownerId))await storage.createAutonomyTask({id,ownerId,projectId:'sharp-cuts-web',title:'Abandoned owner customer test',objective:'Preserved history; all old offers invalid.',taskType:'customer_test_archive',maxSteps:1,maxRetries:0,metadata:m});
+   const at=new Date(clock()).toISOString(),testRunId=randomUUID();
+   const metadata={scope:SCOPE,customer:m.customer,whatsapp:m.whatsapp,notificationsApproved:m.notificationsApproved,evidence:m.evidence,testRunId,createdAt:at,expiresAt:new Date(clock()+48*3600000).toISOString(),rootProposalId:null,notificationsRestoredAt:at};
+   const saved=await storage.updateAutonomyTask(ID,ownerId,{metadata},row.stateVersion);if(!saved)throw fail('customer_test_confirmation_conflict');return this.review();
+  },
   async closeWhatsApp(){const row=await get(),m=validate(row);const saved=await storage.updateAutonomyTask(ID,ownerId,{metadata:{...m,whatsappExpiresAt:new Date(clock()).toISOString(),whatsappClosedAt:new Date(clock()).toISOString()}},row.stateVersion);if(!saved)throw fail("customer_test_confirmation_conflict");return this.review();},
   async activateWhatsApp(){const row=await get(),m=validate(row);if(!m.notificationsApproved)throw fail('customer_notification_destination_approval_required');if(m.whatsappClosedAt)throw fail('owner_whatsapp_test_closed');if(m.whatsappStartedAt)return this.review();const saved=await storage.updateAutonomyTask(ID,ownerId,{metadata:{...m,whatsappStartedAt:new Date(clock()).toISOString(),whatsappExpiresAt:new Date(Math.min(Date.parse(m.expiresAt),clock()+24*3600000)).toISOString()}},row.stateVersion);if(!saved)throw fail('customer_test_confirmation_conflict');return this.review();},
   async claim(proposalId){const row=await get(),m=validate(row);if(!m.notificationsApproved)throw fail('customer_notification_destination_approval_required');if(m.rootProposalId&&m.rootProposalId!==proposalId)throw fail('single_customer_test_already_claimed');if(m.rootProposalId)return;const saved=await storage.updateAutonomyTask(ID,ownerId,{metadata:{...m,rootProposalId:proposalId}},row.stateVersion);if(!saved)throw fail('customer_test_confirmation_conflict');},

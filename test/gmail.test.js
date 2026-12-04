@@ -96,6 +96,10 @@ async function connect(service) {
   const connected = await service.completeOAuth({ code: "authorization-code", state, session: started.session });
   return { started, state, connected };
 }
+test('customer reply uses receiving Gmail authentication evidence and detects automatic mail',async()=>{
+ const m=gmailMessage();m.internalDate=String(Date.parse('2026-12-04T20:00Z'));m.payload.headers.push({name:'Authentication-Results',value:'mx.google.com; dkim=pass header.i=@example.com; dmarc=pass header.from=example.com'},{name:'Authentication-Results',value:'forged.invalid; dmarc=pass header.from=evil.test'},{name:'Auto-Submitted',value:'auto-replied'});
+ const f=await fixture({threadMessages:[m]});await connect(f.service);const r=await f.service.readCustomerReply({messageId:'m1'});assert.equal(r.authentication.google,true);assert.equal(r.authentication.fromDomain,'example.com');assert.equal(r.automated,true);assert.equal(r.receivedAt,'2026-12-04T20:00:00.000Z');
+});
 
 test("Gmail token encryption uses authenticated AES-256-GCM and rejects tampering", () => {
   const cipher = createTokenCipher({ key: decodeGmailEncryptionKey(TEST_KEY), randomBytesImpl: () => Buffer.alloc(12, 3) });

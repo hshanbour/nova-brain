@@ -31,7 +31,7 @@ export function exactBookingDetails(input, catalogue, clock = Date.now) {
   if (!service || !Number.isInteger(service.durationMinutes) || service.durationMinutes < 1 || service.durationMinutes > 240 || !catalogue.staff.includes(input.barber)) throw bookingError('live_service_and_barber_required');
   const start = londonSlot(input.date, input.time);
   if (Date.parse(start) < clock() + 5 * 60000 || Date.parse(start) > clock() + 90 * 86400000) throw bookingError('future_slot_required');
-  return {date:input.date, time:input.time, service:service.name, barber:input.barber, durationMinutes:service.durationMinutes, start, end:new Date(Date.parse(start) + service.durationMinutes * 60000).toISOString(), locationId:'139805'};
+  return {date:input.date, time:input.time, service:service.name, barber:input.barber, durationMinutes:service.durationMinutes, ...(Number.isFinite(service.priceGbp)?{priceGbp:service.priceGbp,priceFrom:service.priceFrom===true}:{}), start, end:new Date(Date.parse(start) + service.durationMinutes * 60000).toISOString(), locationId:'139805'};
 }
 
 export function assertSameBooking(expected, actual) {
