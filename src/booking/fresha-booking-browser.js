@@ -1,4 +1,5 @@
 import {verifyFreshaAvailabilityDate} from './fresha-date-control.js';
+import {soleNewBookingId,verifyCreationAudit} from './fresha-creation-reconciliation.js';
 import {readFile,writeFile,rename,mkdir} from 'node:fs/promises';
 import {join} from 'node:path';
 import {bookingHash,assertSameBooking} from './fresha-booking-policy.js';
@@ -48,9 +49,13 @@ export function createFreshaBookingBrowser({context,root,verifyBusiness,clock=Da
  }
  async function identify(j){
   if(j.appointmentId)return j;
-  // A new matching calendar card could belong to a simultaneous staff action.
-  // Never adopt that ID from similarity alone, even if there is one candidate.
-  throw Error('creation_reference_requires_reconciliation');
+  if(!j.attempted||!j.details||!j.submittedAt||!Array.isArray(j.beforeIds))throw Error('creation_reference_requires_reconciliation');
+  stage='creation_reconciliation';const calendarPage=await open(j.details.date);let id;
+  try{await calendarPage.locator('[id^="calendar-event-booking-"]').first().waitFor();id=soleNewBookingId(j.beforeIds,await calendarPage.locator('[id^="calendar-event-booking-"]').evaluateAll(es=>es.map(e=>e.id)));}finally{await calendarPage.close();}
+  // Exact service, staff, time, walk-in state and URL binding are checked first.
+  // Then require the provider's creation audit for this account and Save minute.
+  const found=await details({...j.details,appointmentId:id});
+  try{await found.p.getByRole('button',{name:'Options',exact:true}).click();await found.p.getByRole('menuitem',{name:'View appointment activity',exact:true}).click();const activity=found.p.getByRole('group',{name:'Appointment activity',exact:true});await activity.getByText('Appointment created',{exact:true}).waitFor();const audit=verifyCreationAudit(await activity.innerText(),j.submittedAt);j={...j,appointmentId:id,detailUrl:found.detailUrl,reconciliation:{...audit,source:'Fresha appointment activity',verifiedAt:new Date(clock()).toISOString()}};await save(j.proposalId,j);return j;}finally{await found.p.close();}
  }
  async function verified(q,j){
   j=await identify(j);const expected={...q.details,appointmentId:j.appointmentId};
