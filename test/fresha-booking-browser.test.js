@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import {mkdtemp,readFile,writeFile,mkdir,rm} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {tmpdir} from 'node:os';
-import {createFreshaBookingBrowser} from '../src/booking/fresha-booking-browser.js';
+import {createFreshaBookingBrowser,appointmentSummaryPattern} from '../src/booking/fresha-booking-browser.js';
 import {bookingHash} from '../src/booking/fresha-booking-policy.js';
 const proposalId='fresha_proposal_'+'a'.repeat(40);
 const q={proposalId,testOnly:true,action:'create',details:{date:'2026-12-04',time:'4:00 pm',start:'2026-12-04T16:00:00Z',service:'Haircut',barber:'Hamood'},authority:{kind:'isolated_owner_test',expiresAt:'2026-12-04T15:00:00Z'}};
+test('provider preferred-staff label is allowed but wrong time, duration or staff is not',()=>{const re=appointmentSummaryPattern({time:'4:00 pm',durationMinutes:25,barber:'Hamood'});for(const s of ['4:00 pm • 25m • Hamood','4:00 pm • 25m • HamoodPreferred team member'])assert.match(s,re);for(const s of ['4:30 pm • 25m • Hamood','4:00 pm • 20m • Hamood','4:00 pm • 25m • Hamood other','14:00 pm • 25m • Hamood'])assert.doesNotMatch(s,re);});
 async function cleanup(root){if(!resolve(root).startsWith(resolve(tmpdir()))||!root.includes('nova-booking-browser-'))throw Error('unsafe_test_cleanup');await rm(root,{recursive:true,force:true});}
 test('pre-submit failure is blocked with stage evidence even if its snapshot also fails',async()=>{
  const root=await mkdtemp(join(tmpdir(),'nova-booking-browser-'));let saves=0,closed=false;
