@@ -2978,6 +2978,7 @@ export function createApi({
           return;
         }
 
+        if(pathname==='/api/customer/sharp-cuts/reminder'&&typeof error?.code==='string'&&error.statusCode){sendJson(response,error.statusCode,{error:error.message,code:error.code});return;}
         if(error?.code==="connected_preview_task_held"){sendJson(response,403,{error:"This action remains held in the connected Preview.",code:error.code});return;}
         logger.error("Nova Brain request failed", {
           name: error?.name || "Error",
