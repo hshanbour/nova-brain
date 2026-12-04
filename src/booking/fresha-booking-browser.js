@@ -13,10 +13,11 @@ export function hasAppointmentSummary(text,d){return new RegExp(appointmentSumma
 // All writes are journalled BEFORE the UI submission on the existing encrypted
 // profile volume. A lost response never licenses a second click on Save.
 export function createFreshaBookingBrowser({context,root,verifyBusiness,clock=Date.now}){
- const dir=join(root,'booking-journal');let stage='starting';
+ const dir=join(root,'booking-journal');let stage='starting';const network=new WeakMap();
+ function observe(p){if(network.has(p)||!p.on)return;const errors=[],pending=new Map();network.set(p,{errors,pending});const info=r=>{try{return{host:new URL(r.url()).hostname,type:r.resourceType()};}catch{return{type:'unknown'};}};p.on('request',r=>pending.set(r,{...info(r),at:clock()}));p.on('requestfinished',r=>pending.delete(r));p.on('requestfailed',r=>{pending.delete(r);errors.push({...info(r),failure:r.failure()?.errorText?.slice(0,100)});if(errors.length>20)errors.shift();});p.on('response',r=>{if(r.status()>=400){errors.push({...info(r.request()),status:r.status()});if(errors.length>20)errors.shift();}});}
  async function load(id){if(!/^fresha_proposal_[a-f0-9]{40}$/.test(id||''))throw Error('invalid_proposal_id');try{return JSON.parse(await readFile(join(dir,id+'.json'),'utf8'));}catch(e){if(e.code==='ENOENT')return null;throw e;}}
  async function save(id,data){await mkdir(dir,{recursive:true,mode:0o700});const path=join(dir,id+'.json');await writeFile(path+'.tmp',JSON.stringify(data),{mode:0o600});await rename(path+'.tmp',path);}
- async function open(date){const p=await context.newPage();p.setDefaultTimeout(30000);try{await p.bringToFront();await p.goto(calendar(date),{waitUntil:'domcontentloaded'});origin(p);await p.getByRole('button',{name:'Add',exact:true}).waitFor();return p;}catch(e){await p.close().catch(()=>{});throw e;}}
+ async function open(date){const p=await context.newPage();observe(p);p.setDefaultTimeout(30000);try{await p.bringToFront();await p.goto(calendar(date),{waitUntil:'domcontentloaded'});origin(p);await p.getByRole('button',{name:'Add',exact:true}).waitFor();return p;}catch(e){await p.close().catch(()=>{});throw e;}}
  async function available(p,d,{select=false}={}){try{
   stage='service_selection';
   await p.getByRole('button',{name:'Add',exact:true}).click();await p.getByRole('button',{name:'Appointment',exact:true}).click();
@@ -40,18 +41,18 @@ export function createFreshaBookingBrowser({context,root,verifyBusiness,clock=Da
   if(!/^[0-9]{4,20}$/.test(expected.appointmentId||''))throw Error('appointment_reference_required');
   // A saved, exact-ID detail URL does not need the calendar's Add control.
   // Drawer restoration can hide that unrelated control even when details work.
-  const p=existingPage||(detailUrl?await context.newPage():await open(expected.date));p.setDefaultTimeout(30000);await p.bringToFront();
+  const p=existingPage||(detailUrl?await context.newPage():await open(expected.date));observe(p);p.setDefaultTimeout(30000);await p.bringToFront();
   try{
    stage='detail_navigation';
    if(cancelled&&!detailUrl)throw Error('cancelled_detail_reference_missing');
    if(detailUrl){const u=new URL(detailUrl);if(u.origin!==ORIGIN||u.searchParams.get('focusedBookingId')!==expected.appointmentId||u.searchParams.get('location_id')!==LOCATION||!u.pathname.includes('/view-appointment/'))throw Error('appointment_url_binding_invalid');await p.goto(detailUrl,{waitUntil:'domcontentloaded'});}
    else{const card=p.locator(`[id="calendar-event-booking-${expected.appointmentId}"]`);await card.waitFor({timeout:30000});const text=await card.innerText();if(!text.includes('Walk-in')||!text.includes(expected.service.trim()))throw Error('appointment_customer_or_service_mismatch');await card.click();}
-   stage='detail_loaded';const d=p.getByRole('dialog').filter({hasText:expected.service.trim()}).filter({has:p.getByRole('button',{name:'Options',exact:true})});await d.getByRole('button',{name:'Options',exact:true}).waitFor({timeout:30000});if(!hasAppointmentSummary(await d.innerText(),expected))throw Error('booking_summary_mismatch');
+   stage='detail_loaded';const d=p.getByRole('dialog').filter({hasText:expected.service.trim()}).filter({has:p.getByRole('button',{name:'Options',exact:true})});await d.getByRole('button',{name:'Options',exact:true}).waitFor({timeout:60000});if(!hasAppointmentSummary(await d.innerText(),expected))throw Error('booking_summary_mismatch');
    const u=origin(p);if(u.searchParams.get('focusedBookingId')!==expected.appointmentId||!u.pathname.includes('/view-appointment/'))throw Error('appointment_url_binding_invalid');
    if(cancelled){await d.getByText('Cancelled',{exact:true}).first().waitFor();await d.getByText('Walk in',{exact:true}).waitFor();}
    else await validateForm(p,expected);
    return{p,detailUrl:p.url()};
-  }catch(e){try{const u=origin(p);if(u.searchParams.get('focusedBookingId')===expected.appointmentId){await writeFile(join(root,'booking-detail-failure.json'),JSON.stringify({stage,appointmentId:expected.appointmentId,expectedTime:expected.time,path:u.pathname,dialogs:await p.getByRole('dialog').count(),error:String(e.message).slice(0,600)}),{mode:0o600});await writeFile(join(root,'booking-detail-failure-controls.txt'),(await p.getByRole('dialog').allTextContents()).join('\n---\n'),{mode:0o600});}}catch{}await p.close();throw e;}
+  }catch(e){try{const u=origin(p);if(u.searchParams.get('focusedBookingId')===expected.appointmentId){const n=network.get(p);await writeFile(join(root,'booking-detail-failure.json'),JSON.stringify({stage,appointmentId:expected.appointmentId,expectedTime:expected.time,path:u.pathname,dialogs:await p.getByRole('dialog').count(),networkErrors:n?.errors||[],pending:[...(n?.pending.values()||[])].map(x=>({host:x.host,type:x.type,ageMs:clock()-x.at})),error:String(e.message).slice(0,600)}),{mode:0o600});await writeFile(join(root,'booking-detail-failure-controls.txt'),await p.getByRole('dialog').first().ariaSnapshot({timeout:2000}),{mode:0o600});}}catch{}await p.close();throw e;}
  }
  async function identify(j){
   if(j.appointmentId)return j;
