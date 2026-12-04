@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createBookingConversation} from '../src/booking/customer-conversation.js';
+import {createBookingConversation,bookingTimeLabel} from '../src/booking/customer-conversation.js';
 import {createOpenAIModelProvider} from '../src/providers/openai-model-provider.js';
 test('customer turn satisfies actual provider contract and queues only an authorised read',async()=>{
  let sent,queued;const messages=[],activities=[];
@@ -14,11 +14,16 @@ test('customer turn satisfies actual provider contract and queues only an author
 });
 
 test('natural owner request prepares an isolated proposal but never confirms it',async()=>{
- let prepared,confirmed=false;const plan={reply:'Booked!',intent:'create',service:'Haircut',barber:'Hamood',date:'2026-12-05',time:'2:00 pm'};
+ let prepared,confirmed=false;const plan={reply:'Booked!',intent:'create',service:'Haircut',barber:'Hamood',date:'2026-12-05',time:'14:00'};
  const storage={async getActivity(){return null;},async ensureConversation(x){return x;},async listMessages(){return[];},async appendMessage(){},async appendActivity(){}};
  const service=createBookingConversation({storage,ownerId:'owner',modelProvider:{async generate(){return{message:JSON.stringify(plan)};}},operations:{async status(){return{catalogue:{services:[{name:'Haircut'}],staff:['Hamood']},jobs:[]};}},bookingWorkflow:{async prepare(input){prepared=input;return{id:'proposal',action:'create',details:input};},async confirm(){confirmed=true;}}});
  const result=await service.turn({message:'Prepare a walk-in haircut tomorrow at 2 pm with Hamood',testOnly:true,requestId:'isolated-natural-test'});
- assert.equal(prepared.testOnly,true);assert.equal(result.proposalId,'proposal');assert.equal(result.bookingWritten,false);assert.equal(confirmed,false);assert.match(result.message,/No calendar change has been submitted/);assert.ok(!result.message.includes('Booked!'));
+ assert.equal(prepared.time,'2:00 pm');assert.equal(prepared.testOnly,true);assert.equal(result.proposalId,'proposal');assert.equal(result.bookingWritten,false);assert.equal(confirmed,false);assert.match(result.message,/No calendar change has been submitted/);assert.ok(!result.message.includes('Booked!'));
+});
+
+test('customer clock formatting preserves noon, midnight and minutes and rejects ambiguous input',()=>{
+ for(const [input,expected] of [['12 pm','12:00 pm'],['12:00 PM','12:00 pm'],['12:00','12:00 pm'],['00:00','12:00 am'],['14:30','2:30 pm'],['1:05 p.m.','1:05 pm'],['noon','12:00 pm'],['','']])assert.equal(bookingTimeLabel(input),expected);
+ for(const input of ['12','13 pm','24:00','12:99 pm','12 or 1 pm'])assert.throws(()=>bookingTimeLabel(input),{code:'invalid_booking_time'});
 });
 
 test('unverified channel and cross-contact history are denied before reading storage or invoking model',async()=>{
