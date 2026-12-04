@@ -32,6 +32,7 @@ export function createCustomerReminders({storage,ownerId,workflow,operations,mod
    }
    if(input.action==='prepare_reschedule'||input.action==='prepare_cancel'){
     const action=input.action==='prepare_cancel'?'cancel':'reschedule';if(action==='reschedule'){
+     if(input.date!==m.receipt.date||(input.barber&&input.barber!==m.receipt.barber))throw fail('another_date_or_barber_requires_shop_review');
      if(!m.availabilityJob)throw fail('fresh_availability_required');const job=await operations.result(m.availabilityJob);const d=job.result;if(job.status!=='completed'||d?.state!=='availability_read'||d.date!==input.date||d.barber!==(input.barber||m.receipt.barber)||!d.times.includes(input.time)||clock()-Date.parse(d.observedAt)>5*60000)throw fail('fresh_availability_required');
     }
     // A customer grant cannot create a booking, choose another booking ID or
