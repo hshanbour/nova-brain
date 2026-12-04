@@ -38,9 +38,11 @@ export function createFreshaBookingBrowser({context,root,verifyBusiness,clock=Da
   if(!/^[0-9]{4,20}$/.test(expected.appointmentId||''))throw Error('appointment_reference_required');
   const p=await open(expected.date);
   try{
-   if(cancelled){if(!detailUrl)throw Error('cancelled_detail_reference_missing');const u=new URL(detailUrl);if(u.origin!==ORIGIN||u.searchParams.get('focusedBookingId')!==expected.appointmentId||!u.pathname.includes('/view-appointment/'))throw Error('appointment_url_binding_invalid');await p.goto(detailUrl,{waitUntil:'domcontentloaded'});}
-   else{const card=p.locator(`[id="calendar-event-booking-${expected.appointmentId}"]`);await card.waitFor();const text=await card.innerText();if(!text.includes('Walk-in')||!text.includes(expected.service.trim()))throw Error('appointment_customer_or_service_mismatch');await card.click();}
-   const d=p.getByRole('dialog').last();await d.getByText(`${expected.time} • ${expected.durationMinutes}m • ${expected.barber}`,{exact:true}).waitFor();
+   stage='detail_navigation';
+   if(cancelled&&!detailUrl)throw Error('cancelled_detail_reference_missing');
+   if(detailUrl){const u=new URL(detailUrl);if(u.origin!==ORIGIN||u.searchParams.get('focusedBookingId')!==expected.appointmentId||u.searchParams.get('location_id')!==LOCATION||!u.pathname.includes('/view-appointment/'))throw Error('appointment_url_binding_invalid');await p.goto(detailUrl,{waitUntil:'domcontentloaded'});}
+   else{const card=p.locator(`[id="calendar-event-booking-${expected.appointmentId}"]`);await card.waitFor({timeout:30000});const text=await card.innerText();if(!text.includes('Walk-in')||!text.includes(expected.service.trim()))throw Error('appointment_customer_or_service_mismatch');await card.click();}
+   stage='detail_loaded';const d=p.getByRole('dialog').last();await d.getByText(`${expected.time} • ${expected.durationMinutes}m • ${expected.barber}`,{exact:true}).waitFor({timeout:30000});
    const u=origin(p);if(u.searchParams.get('focusedBookingId')!==expected.appointmentId||!u.pathname.includes('/view-appointment/'))throw Error('appointment_url_binding_invalid');
    if(cancelled){await d.getByText('Cancelled',{exact:true}).first().waitFor();await d.getByText('Walk in',{exact:true}).waitFor();}
    else await validateForm(p,expected);
@@ -96,7 +98,7 @@ export function createFreshaBookingBrowser({context,root,verifyBusiness,clock=Da
   const prior=await load(original.proposalId);if(!prior?.receipt||prior.receipt.appointmentId!==original.appointmentId||prior.receipt.cancelled)throw Error('original_journal_binding_invalid');
   assertSameBooking(original,prior.receipt);
   if(q.action==='reschedule'){const check=await open(q.details.date);try{await available(check,q.details);}finally{await check.close();}}
-  stage='original_readback';const loaded=await details(original);p=loaded.p;
+  stage='original_readback';const loaded=await details(original,{detailUrl:prior.detailUrl});p=loaded.p;
   if(operation==='booking_prepare')return{state:'booking_prepared',proposalId:q.proposalId,action:q.action,...q.details,walkIn:true,notifications:false,customerCreated:false};
   j={proposalId:q.proposalId,fingerprint,details:q.details,appointmentId:original.appointmentId,detailUrl:loaded.detailUrl,attempted:true,submittedAt:new Date(clock()).toISOString()};
   if(q.action==='reschedule'){
