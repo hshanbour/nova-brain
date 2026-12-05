@@ -6,10 +6,11 @@ import {DEFAULT_WELCOME_COPY,welcomeEmailHtml} from '../src/automation/sharp-cut
 import {createSenderMarketingClient,parseSharpCutsSenderConfig} from '../src/email/sender-marketing.js';
 import {continuityToolAllowed} from '../src/identity/continuity-preview.js';
 const hash=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
-function fixture({connected=true,ready=true,fail=false,clock=()=>new Date(),projects=true,run=true,placementTest=false}={}){
+function fixture({connected=true,ready=true,fail=false,clock=()=>new Date(),projects=true,run=true,placementTest=false,approval=null}={}){
  const rows=new Map(),calls=[];
  const storage={getRun:async(id,owner)=>run&&owner==='test-owner'?{conversationId:'normal-chat'}:null,listProjects:async()=>projects?[{id:'sharp-cuts-web'}]:[],getActivity:async(id,owner)=>owner==='test-owner'?rows.get(id):null,appendActivity:async e=>{if(rows.has(e.id))throw Object.assign(Error('duplicate'),{code:'23505'});rows.set(e.id,e);}};
  const service=createWelcomeTest({storage,ownerId:'test-owner',connected,placementTest,clock,welcome:{readTestPreparation:async()=>({copy:DEFAULT_WELCOME_COPY,review:{id:'saved',creativeHash:hash(welcomeEmailHtml(DEFAULT_WELCOME_COPY))},preparation:{provider:{ready,submitted:0}}})},senderClient:{sendWelcomeTest:async input=>{calls.push(input);if(fail)throw (typeof fail==='object'?Object.assign(Error('rejected'),fail):Object.assign(Error('timeout'),{code:'sender_timeout'}));return {accepted:true,status:'submitted',messageId:'synthetic-id',recipient:input.recipient};}}});
+ storage.getApproval=async()=>approval;
  return {service,rows,calls};
 }
 const input={recipient:WELCOME_TEST_RECIPIENT},context={runId:'run-1'};
@@ -63,5 +64,34 @@ test('plan restriction cannot be retried after short header or next-day deadline
   let now=Date.parse('2026-11-20T17:17:40Z');const f=fixture({clock:()=>new Date(now),fail:{upstreamStatus:429,retryAfterSeconds:96,providerResponse:{type,message:'Rate limit exceeded. Retry after 2026-11-21T17:04:51Z.'},rateLimit:{'X-RateLimit-Reset':1795280691}}});
   await f.service.send(input,context);now+=3600000;await f.service.send(input,{runId:'run-2'});assert.equal(f.calls.length,1);
   now=Date.parse('2026-11-21T18:00:00Z');await f.service.send(input,{runId:'run-3'});assert.equal(f.calls.length,type==='plan'?1:2);
+ }
+});
+
+test('renewed placement approval permits one recovery only; accepted, ambiguous, rejected and claimed outcomes never resend',async()=>{
+ const oldId='welcome-test-'+hash(['test-owner','J6P5lD',WELCOME_TEST_RECIPIENT,'2026-11-20']).slice(0,32);
+ const approved={ownerId:'test-owner',status:'approved',tool:'sharp_cuts_welcome_placement_test',runId:'run-new',arguments:input,createdAt:'2026-12-05T12:00:00Z'};
+ for(const fail of [false,true,{upstreamStatus:429,providerResponse:{type:'plan'}}]){
+  const f=fixture({placementTest:true,fail,clock:()=>new Date('2026-12-05T13:00:00Z'),approval:approved});
+  f.rows.set(oldId+'-receipt',{metadata:{receipt:{accepted:true,messageId:'original',checkedAt:'2026-11-20T16:59:13Z'}}});
+  const historical={status:'rejected',accepted:false,upstreamStatus:429,messageId:null,checkedAt:'2026-11-20T17:17:40Z',providerResponse:{type:'plan',message:'Retry after 2026-11-21T17:04:51Z.'}};
+  f.rows.set(oldId+'-placement-review-receipt',{metadata:{receipt:historical}});
+  const ctx={runId:'run-new',approvalId:'approval-new'};
+  await Promise.all([f.service.send(input,ctx),f.service.send(input,ctx)]);
+  assert.equal(f.calls.length,1);
+  const receipt=await f.service.read();assert.equal(receipt.authorization,'owner_placement_acceptance_20261205');assert.ok(receipt.elapsedMs>=0);assert.equal(receipt.startedAt,'2026-12-05T13:00:00.000Z');
+  await f.service.send(input,ctx);assert.equal(f.calls.length,1);
+  assert.deepEqual(f.rows.get(oldId+'-placement-review-receipt').metadata.receipt,historical);
+  f.rows.delete(receipt.attemptId+'-receipt');
+  assert.equal((await f.service.send(input,ctx)).status,'outcome_unconfirmed');assert.equal(f.calls.length,1);
+ }
+});
+
+test('historical placement rejection is not reopened without exact renewed owner approval',async()=>{
+ const oldId='welcome-test-'+hash(['test-owner','J6P5lD',WELCOME_TEST_RECIPIENT,'2026-11-20']).slice(0,32);
+ const good={ownerId:'test-owner',status:'approved',tool:'sharp_cuts_welcome_placement_test',runId:'run-new',arguments:input,createdAt:'2026-12-05T12:00:00Z'};
+ for(const change of [{ownerId:'other'},{status:'pending'},{runId:'old-run'},{createdAt:'2026-11-20T17:00:00Z'},{arguments:{recipient:'other@example.test'}},{tool:'sharp_cuts_campaign_send'}]){
+  const f=fixture({placementTest:true,approval:{...good,...change},clock:()=>new Date('2026-12-05T13:00:00Z')});
+  f.rows.set(oldId+'-placement-review-receipt',{metadata:{receipt:{status:'rejected',accepted:false,upstreamStatus:429,checkedAt:'2026-11-20T17:17:40Z',providerResponse:{type:'plan'}}}});
+  assert.equal((await f.service.send(input,{runId:'run-new',approvalId:'approval'})).reused,true);assert.equal(f.calls.length,0);
  }
 });
