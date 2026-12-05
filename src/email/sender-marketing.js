@@ -257,6 +257,12 @@ export function createSenderMarketingClient({config,fetchImpl=globalThis.fetch,t
       if(response?.success!==true||typeof response.emailId!=='string')throw safeProviderError(502);
       return{accepted:true,status:'submitted',provider:'Sender.net',messageId:response.emailId,recipient,subscriberUploads:0};
     },
+    async sendShopTestReply({recipient,subject,html,text},{authority}={}){
+      if(!['hamodehshanbour@yahoo.com','hamodehshanbour@outlook.com'].includes(recipient)||authority?.operation!=='owner_shop_email_reply'||authority.projectId!=='sharp-cuts-web'||authority.recipient!==recipient||!authority.inboundId||authority.contentHash!==digest(html)||!/^owner_shop_reply_[a-f0-9]{64}$/.test(authority.idempotencyKey||''))throw Object.assign(Error('Exact owner shop reply authority required.'),{code:'sender_shop_reply_authority_required'});
+      const response=await request('/message/send',{method:'POST',idempotencyKey:authority.idempotencyKey,body:{from:{email:config.fromEmail,name:'Sharp Cuts'},to:{email:recipient},subject,text,html,headers:{charset:'utf-8'}}});
+      if(response?.success!==true||typeof response.emailId!=='string')throw safeProviderError(502);
+      return{accepted:true,status:'submitted',provider:'Sender.net',messageId:response.emailId,recipient,replyAddress:config.fromEmail,subscriberUploads:0};
+    },
     async sendOwnerTest({recipient=SHARP_CUTS_SENDER_PLAN.accountMailbox,subject="Nova Sender integration test — no action required"}={}, {authority}={}){
       if(!authority||authority.operation!=="send_owner_test"||authority.projectId!=="sharp-cuts-web"||authority.recipient!==recipient||recipient!==SHARP_CUTS_SENDER_PLAN.accountMailbox)throw Object.assign(new Error("Exact owner-test authority is required."),{code:"sender_test_authority_required",statusCode:403});
       const html='<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"></head><body><main><h1>Sharp Cuts email connection verified</h1><p>This is a single owner-controlled integration test from Nova Preview.</p><p>No customer list was uploaded and no marketing campaign was sent.</p><p>Sharp Cuts, 57 Cheapside, Luton.</p></main></body></html>';

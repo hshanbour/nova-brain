@@ -259,6 +259,8 @@ export function createApi({
   vercelAccountIntegration,
   gmailService,
   shopGmail,
+  shopEmailOperations,
+  scheduledReminders,
   phoneService,
   whatsappService,
   sharpCutsWhatsAppService,
@@ -388,6 +390,13 @@ export function createApi({
             }
           }
         }
+        if(pathname==='/api/business-automation/sharp-cuts/email-operations'){
+          if(!connectedPreview||!authorizeConsole||!shopEmailOperations){sendJson(response,403,{error:'Authenticated original Preview required.'});return;}
+          await ready();response.setHeader('Cache-Control','no-store');
+          if(request.method==='GET'){sendJson(response,200,{...await shopEmailOperations.status(),schedules:await scheduledReminders?.status(),worker:await freshaOperations.status()});return;}
+          if(request.method==='POST'&&request.headers.origin&&sameOriginRequest(request)){const input=await readJsonBody(request,4096);if(!['activate','pause','check','prepareSchedule','activateSchedule'].includes(input.action)){sendJson(response,400,{error:'Unknown email operation.'});return;}sendJson(response,200,input.action==='prepareSchedule'?await scheduledReminders.prepare():input.action==='activateSchedule'?await scheduledReminders.activate(input):input.action==='check'?await shopEmailOperations.tick():await shopEmailOperations[input.action]());return;}
+          sendJson(response,403,{error:'Same-origin owner request required.'});return;
+        }
         if(pathname==='/api/business-automation/sharp-cuts/booking-operations'){
           if(!connectedPreview||!authorizeConsole||!freshaOperations){sendJson(response,403,{error:'Authenticated original Preview required.'});return;}
           await ready();response.setHeader('Cache-Control','no-store');
@@ -397,7 +406,7 @@ export function createApi({
         }
         if(['/api/admin/worker/fresha-operations/next','/api/admin/worker/fresha-operations/complete','/api/admin/worker/fresha-operations/health'].includes(pathname)&&request.method==='POST'){
           if(!connectedPreview||!freshaOperations){sendJson(response,403,{error:'Original Preview executor only.'});return;}
-          authorizeLocalWorker(request,config.localWorkerToken);await ready();const input=await readJsonBody(request,32768);if(pathname.endsWith('/next')&&input.connection?.localOnly===false&&input.connection?.state==='business_visible')await ownerCustomerWhatsApp?.tick().catch(e=>ownerCustomerWhatsApp.reportFailure(e));const result=await freshaOperations[pathname.endsWith('/next')?'next':pathname.endsWith('/health')?'health':'complete'](input);if(pathname.endsWith('/next')&&!result.worked&&input.connection?.localOnly===false){await reminderNotifications?.tick();await customerEmailReplies?.tick();}sendJson(response,200,result);return;
+          authorizeLocalWorker(request,config.localWorkerToken);await ready();const input=await readJsonBody(request,32768);if(pathname.endsWith('/next')&&input.connection?.localOnly===false&&input.connection?.state==='business_visible')await ownerCustomerWhatsApp?.tick().catch(e=>ownerCustomerWhatsApp.reportFailure(e));const result=await freshaOperations[pathname.endsWith('/next')?'next':pathname.endsWith('/health')?'health':'complete'](input);if(pathname.endsWith('/next')&&!result.worked&&input.connection?.localOnly===false){await reminderNotifications?.tick();await customerEmailReplies?.tick();await shopEmailOperations?.tick();await scheduledReminders?.tick();}sendJson(response,200,result);return;
         }
         if(pathname==='/api/business-automation/sharp-cuts/fresha-connection'){
           if(!connectedPreview||!authorizeConsole||!freshaExecutorJobs){sendJson(response,403,{error:'Authenticated original Preview required.'});return;}
