@@ -43,6 +43,7 @@ export function createInMemoryStorage({ clock = () => new Date() } = {}) {
   const approvals = new Map();
   const gmailOAuthStates = new Map();
   const gmailConnections = new Map();
+  const projectGmailConnections = new Map();
   const instagramOAuthStates = new Map();
   const instagramConnections = new Map();
   const projectMetaOAuthStates = new Map();
@@ -1022,6 +1023,13 @@ export function createInMemoryStorage({ clock = () => new Date() } = {}) {
     async getGmailConnection(ownerId) {
       return copy(gmailConnections.get(ownerId) || null);
     },
+    async getProjectGmailConnection(ownerId,projectId) {return copy(projectGmailConnections.get(JSON.stringify([ownerId,projectId]))||null);},
+    async saveProjectGmailConnection(input) {
+      if(projects.get(input.projectId)?.ownerId!==input.ownerId)throw Error('gmail_project_access_denied');
+      const key=JSON.stringify([input.ownerId,input.projectId]),current=projectGmailConnections.get(key),timestamp=now(clock);
+      const saved={...copy(input),connectedAt:current?.connectedAt||timestamp,updatedAt:timestamp};projectGmailConnections.set(key,saved);return copy(saved);
+    },
+    async deleteProjectGmailConnection(ownerId,projectId) {const key=JSON.stringify([ownerId,projectId]),old=projectGmailConnections.get(key);projectGmailConnections.delete(key);return copy(old||null);},
     async deleteGmailConnection(ownerId) {
       const current = gmailConnections.get(ownerId);
       if (!current) return null;

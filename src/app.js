@@ -76,6 +76,7 @@ import {createBrowserProviderBudget} from "./web/browser-provider-budget.js";
 import {createDurableBrowserTaskService} from "./web/durable-browser-task.js";
 import {createDurableWebResearchService} from "./web/durable-web-research.js";
 import { createGmailService } from "./email/gmail-service.js";
+import { createShopGmail } from './email/shop-gmail.js';
 import { registerGmailTools } from "./email/gmail-tools.js";
 import { createPhoneSessionAuth } from "./phone/session-auth.js";
 import {createConsoleAccess} from "./identity/console-access.js";
@@ -195,6 +196,7 @@ export function createApp({
     logger,
   });
   registerGmailTools(toolRegistry, { service: gmailService });
+  const shopGmail=createShopGmail({config,storage,ownerId:OWNER_ID,fetchImpl:gmailFetchImpl||globalThis.fetch,logger});
   let agent;
   const phoneSessionAuth = config.phone.configured ? createPhoneSessionAuth({ key: config.phone.sessionSigningKeyBytes }) : null;
   const phoneProvider = phoneDialProvider || createTwilioOutboundClient({
@@ -504,6 +506,7 @@ export function createApp({
     projectDiscovery,
     vercelAccountIntegration,
     gmailService,
+    shopGmail,
     phoneService,
     whatsappService,
     sharpCutsWhatsAppService,

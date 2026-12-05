@@ -73,6 +73,7 @@ import { DeveloperWorkspaceHandoffError } from "../autonomy/developer-workspace-
 import { OpenAIProviderError } from "../providers/openai-model-provider.js";
 import { ModelCostBudgetError } from "../providers/model-cost-budget.js";
 import { GmailError, GMAIL_OAUTH_COOKIE } from "../email/gmail-service.js";
+import { SHOP_OAUTH_PREFIX } from '../email/shop-gmail.js';
 import { InstagramOAuthError, INSTAGRAM_OAUTH_COOKIE } from "../social/instagram-oauth.js";
 import {isMetaOAuthCallbackUrl,metaOAuthCookiePath} from "../social/meta-oauth-callback.js";
 import { PhoneError } from "../phone/phone-service.js";
@@ -257,6 +258,7 @@ export function createApi({
   projectDiscovery,
   vercelAccountIntegration,
   gmailService,
+  shopGmail,
   phoneService,
   whatsappService,
   sharpCutsWhatsAppService,
@@ -527,14 +529,17 @@ export function createApi({
         }
         if (request.method === "GET" && pathname === "/api/integrations/gmail/status") {
           await ready();
-          sendJson(response, 200, await gmailService.status());
+          sendJson(response, 200, await (url.searchParams.get('mailbox')==='sharp-cuts'?shopGmail:gmailService).status());
           return;
         }
         if (request.method === "POST" && pathname === "/api/integrations/gmail/oauth/start") {
           if(!sameOriginRequest(request)){sendJson(response,403,{error:'Gmail reconnect requires a same-origin request.'});return;}
           if(connectedPreview&&new URL(config.gmail.redirectUri).host!==request.headers.host){sendJson(response,409,{error:'Gmail callback is bound to a different hostname. Preview reconnect needs a Google-authorised callback on this Preview hostname; no connection was changed.',code:'gmail_preview_callback_mismatch'});return;}
           await ready();
-          const started = await gmailService.startOAuth();
+          const selection=url.searchParams.get('mailbox');
+          if(selection&&!['sharp-cuts','nova'].includes(selection)){sendJson(response,400,{error:'Unknown mailbox.'});return;}
+          const selected=selection==='sharp-cuts'?shopGmail:gmailService;
+          const started = await selected.startOAuth();
           const secure = new URL(config.gmail.redirectUri).protocol === "https:";
           response.setHeader("Set-Cookie", gmailOAuthCookie(started.session, { secure }));
           sendJson(response, 200, { authorizationUrl: started.authorizationUrl, expiresAt: started.expiresAt });
@@ -546,7 +551,9 @@ export function createApi({
           await ready();
           if (callback.error)
             throw new GmailError("Google authorization was not completed.", { code: "gmail_oauth_denied", statusCode: 400, category: "authorization" });
-          await gmailService.completeOAuth({
+          const selected=String(callback.state||'').startsWith(SHOP_OAUTH_PREFIX)?shopGmail:gmailService;
+          if(!selected)throw new GmailError('Mailbox connection is unavailable.',{code:'gmail_not_configured',statusCode:503});
+          await selected.completeOAuth({
             code: callback.code,
             state: callback.state,
             session: cookieValue(request, GMAIL_OAUTH_COOKIE),

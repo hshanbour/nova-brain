@@ -1,4 +1,4 @@
-export const SCHEMA_VERSION = 32;
+export const SCHEMA_VERSION = 33;
 
 export const SCHEMA_STATEMENTS = Object.freeze([
   `CREATE TABLE IF NOT EXISTS nova_schema_migrations (version integer PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`,
@@ -275,6 +275,14 @@ export const SCHEMA_STATEMENTS = Object.freeze([
     encrypted_refresh_token jsonb NOT NULL,
     connected_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now()
+  )`,
+  `CREATE TABLE IF NOT EXISTS nova_project_gmail_connections (
+    owner_id text NOT NULL REFERENCES nova_owners(id) ON DELETE CASCADE,
+    project_id text NOT NULL REFERENCES nova_projects(id) ON DELETE CASCADE,
+    email text NOT NULL, scopes jsonb NOT NULL, encrypted_access_token jsonb,
+    access_token_expires_at timestamptz, encrypted_refresh_token jsonb NOT NULL,
+    connected_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY(owner_id,project_id)
   )`,
   `CREATE TABLE IF NOT EXISTS nova_instagram_oauth_states (
     state_hash text PRIMARY KEY,

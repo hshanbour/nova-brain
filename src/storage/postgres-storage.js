@@ -1408,6 +1408,19 @@ export function createPostgresStorage({ connectionString, sqlClient } = {}) {
     async getGmailConnection(ownerId) {
       return gmailConnectionRow((await run("SELECT * FROM nova_gmail_connections WHERE owner_id=$1", [ownerId]))[0]);
     },
+    async getProjectGmailConnection(ownerId,projectId) {
+      return gmailConnectionRow((await run('SELECT * FROM nova_project_gmail_connections WHERE owner_id=$1 AND project_id=$2',[ownerId,projectId]))[0]);
+    },
+    async saveProjectGmailConnection(input) {
+      const rows=await run(`INSERT INTO nova_project_gmail_connections (owner_id,project_id,email,scopes,encrypted_access_token,access_token_expires_at,encrypted_refresh_token)
+        SELECT $1,$2,$3,$4::jsonb,$5::jsonb,$6,$7::jsonb WHERE EXISTS(SELECT 1 FROM nova_projects WHERE id=$2 AND owner_id=$1)
+        ON CONFLICT(owner_id,project_id) DO UPDATE SET email=EXCLUDED.email,scopes=EXCLUDED.scopes,encrypted_access_token=EXCLUDED.encrypted_access_token,access_token_expires_at=EXCLUDED.access_token_expires_at,encrypted_refresh_token=EXCLUDED.encrypted_refresh_token,updated_at=now() RETURNING *`,
+        [input.ownerId,input.projectId,input.email,json(input.scopes),input.encryptedAccessToken?json(input.encryptedAccessToken):null,input.accessTokenExpiresAt||null,json(input.encryptedRefreshToken)]);
+      if(!rows[0])throw Error('gmail_project_access_denied');return gmailConnectionRow(rows[0]);
+    },
+    async deleteProjectGmailConnection(ownerId,projectId) {
+      return gmailConnectionRow((await run('DELETE FROM nova_project_gmail_connections WHERE owner_id=$1 AND project_id=$2 RETURNING *',[ownerId,projectId]))[0]);
+    },
     async deleteGmailConnection(ownerId) {
       return gmailConnectionRow((await run("DELETE FROM nova_gmail_connections WHERE owner_id=$1 RETURNING *", [ownerId]))[0]);
     },

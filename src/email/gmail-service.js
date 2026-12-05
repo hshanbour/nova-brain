@@ -53,6 +53,8 @@ export function createGmailService({
   randomBytesImpl = randomBytes,
   randomUUIDImpl = randomUUID,
   logger = console,
+  scopes = GMAIL_SCOPES,
+  oauthStatePrefix = "",
 }) {
   const gmail = config.gmail;
   const cipher = gmail.configured
@@ -173,13 +175,13 @@ export function createGmailService({
         configured: gmail.configured,
         connected: Boolean(connection),
         email: connection?.email || null,
-        scopes: GMAIL_SCOPES,
+        scopes,
         connectedAt: connection?.connectedAt || null,
       };
     },
     async startOAuth() {
       requireConfigured();
-      const state = base64url(randomBytesImpl(32));
+      const state = oauthStatePrefix + base64url(randomBytesImpl(32));
       const session = base64url(randomBytesImpl(32));
       const verifier = base64url(randomBytesImpl(48));
       const challenge = base64url(createHash("sha256").update(verifier).digest());
@@ -196,18 +198,21 @@ export function createGmailService({
         client_id: gmail.clientId,
         redirect_uri: gmail.redirectUri,
         response_type: "code",
-        scope: GMAIL_SCOPES.join(" "),
+        scope: scopes.join(" "),
         state,
         access_type: "offline",
         prompt: "consent",
         include_granted_scopes: "true",
         code_challenge: challenge,
         code_challenge_method: "S256",
+        login_hint: gmail.accountEmail,
       });
       return { authorizationUrl: authorizationUrl.toString(), session, expiresAt };
     },
     async completeOAuth({ code, state, session }) {
       requireConfigured();
+      if (oauthStatePrefix && !String(state || '').startsWith(oauthStatePrefix))
+        throw new GmailError('Wrong mailbox authorization state.', {code:'gmail_oauth_state_rejected',statusCode:400,category:'csrf'});
       if (![code, state, session].every((value) => typeof value === "string" && value.length >= 8))
         throw new GmailError("The Gmail OAuth callback is invalid or expired.", {
           code: "gmail_oauth_invalid",
@@ -254,7 +259,7 @@ export function createGmailService({
         });
       }
       const scope = new Set(String(token.scope || "").split(/\s+/).filter(Boolean));
-      if (GMAIL_SCOPES.some((required) => !scope.has(required))) {
+      if (scopes.some((required) => !scope.has(required))) {
         await revokeCredential(token.refresh_token);
         throw new GmailError("Google did not grant all required Gmail scopes.", {
           code: "gmail_scope_missing",
@@ -278,7 +283,7 @@ export function createGmailService({
         summary: "Connected Nova's approved Gmail mailbox.",
         metadata: { email: saved.email },
       });
-      return { connected: true, email: saved.email, scopes: GMAIL_SCOPES };
+      return { connected: true, email: saved.email, scopes };
     },
     async disconnect() {
       requireConfigured();
