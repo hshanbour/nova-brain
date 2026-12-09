@@ -3,9 +3,15 @@ import assert from 'node:assert/strict';
 import {mkdtemp,readFile,writeFile,mkdir,rm} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {tmpdir} from 'node:os';
-import {createFreshaBookingBrowser,appointmentSummaryPattern,hasAppointmentSummary,waitForCustomerCalendar} from '../src/booking/fresha-booking-browser.js';
+import {createFreshaBookingBrowser,appointmentSummaryPattern,hasAppointmentSummary,waitForCustomerCalendar,verifyCancellationControls} from '../src/booking/fresha-booking-browser.js';
 import {bookingHash} from '../src/booking/fresha-booking-policy.js';
 const proposalId='fresha_proposal_'+'a'.repeat(40);
+test('customer cancellation disables only the observed notification control and rejects unknown controls or charges',async()=>{
+ const fixture=({count=1,matching=1,stuck=false,extra=''}={})=>{let checked=true;const notice={async count(){return matching;},async uncheck(){if(!stuck)checked=false;},async isChecked(){return checked;}};return{getByText(){return{async waitFor(){}};},getByRole(role,{name}={}){return name?notice:{async count(){return count;}};},async innerText(){return 'No fee will be charged\nSend a cancellation notification\nSend a message informing the client their appointment has been updated\n'+extra;},checked:()=>checked};};
+ const d=fixture();assert.deepEqual(await verifyCancellationControls(d,{customer:true}),{notificationDisabled:true,noFee:true});assert.equal(d.checked(),false);
+ for(const setup of [{count:2},{matching:0},{stuck:true},{extra:'Send SMS notification'},{extra:'charge fee £5'}])await assert.rejects(verifyCancellationControls(fixture(setup),{customer:true}));
+ await assert.rejects(verifyCancellationControls(fixture(),{customer:false}));
+});
 test('customer Book now waits for navigation while preserving exact origin, shop and customer checks',async()=>{
  let current='https://partners.fresha.com/clients/list/drawer/clients/99001122';
  const destination='https://partners.fresha.com/calendar/pick-from-calendar?location_id=139805&appt_customerId=99001122';

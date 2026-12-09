@@ -15,6 +15,20 @@ export async function waitForCustomerCalendar(page,customerId){
 const conflict=text=>/conflict|not available|overlap|double.book/i.test(text);
 export function appointmentSummaryPattern(d){const escape=s=>String(s).replace(/[.*+?^${}()|[\]\\]/g,'\\$&');return new RegExp('^'+escape(d.time)+'\\s*•\\s*'+escape(d.durationMinutes)+'m\\s*•\\s*'+escape(d.barber)+'(?:\\s*Preferred team member)?$');}
 export function hasAppointmentSummary(text,d){return new RegExp(appointmentSummaryPattern(d).source,'m').test(text.replace(/\r/g,''));}
+export async function verifyCancellationControls(dialog,{customer=false}={}){
+ await dialog.getByText('No fee will be charged',{exact:true}).waitFor();
+ const count=await dialog.getByRole('checkbox').count();let reviewedNotification=false;
+ if(count){
+  const notice=dialog.getByRole('checkbox',{name:'Send a cancellation notification',exact:true});
+  if(!customer||count!==1||await notice.count()!==1)throw Error('notification_or_fee_requires_inspection');
+  await notice.uncheck();if(await notice.isChecked())throw Error('cancellation_notification_not_disabled');
+  reviewedNotification=true;
+ }
+ let text=await dialog.innerText();
+ if(reviewedNotification)text=text.replace('Send a cancellation notification','').replace('Send a message informing the client their appointment has been updated','');
+ if(/notify|notification|send.*email|charge.*fee.*£[1-9]/i.test(text))throw Error('notification_or_fee_requires_inspection');
+ return{notificationDisabled:reviewedNotification,noFee:true};
+}
 // All writes are journalled BEFORE the UI submission on the existing encrypted
 // profile volume. A lost response never licenses a second click on Save.
 export function createFreshaBookingBrowser({context,root,verifyBusiness,clock=Date.now,telemetry}){
@@ -178,7 +192,8 @@ export function createFreshaBookingBrowser({context,root,verifyBusiness,clock=Da
   }else{
    stage=mark('cancel_confirmation');
    await p.getByRole('button',{name:'Options',exact:true}).click();await p.getByRole('menuitem',{name:'Cancel',exact:true}).click();const d=p.getByRole('dialog',{name:'Are you sure you want to cancel?',exact:true});await d.getByText('No fee will be charged',{exact:true}).waitFor();
-   if(await d.getByRole('checkbox').count()||/notify|notification|send.*email|charge.*fee.*£[1-9]/i.test(await d.innerText()))throw Error('notification_or_fee_requires_inspection');
+   await verifyCancellationControls(d,{customer:!!q.details.customer});
+   await writeFile(join(root,'booking-cancel-final-controls.txt'),await d.ariaSnapshot(),{mode:0o600});
    await save(q.proposalId,j);await d.getByRole('button',{name:'Cancel appointment',exact:true}).click();await d.getByRole('button',{name:'Cancel appointment',exact:true}).waitFor({state:'hidden'});
   }
   stage=mark('readback');return await verified(q,j);
