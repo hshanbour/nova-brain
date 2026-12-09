@@ -147,7 +147,16 @@ export function createFreshaBookingBrowser({context,root,verifyBusiness,clock=Da
   stage=mark('original_readback');let loaded;
   if(held){await p.bringToFront();const u=origin(p);if(u.searchParams.get('focusedBookingId')!==original.appointmentId||!u.pathname.includes('/view-appointment/'))throw Error('appointment_url_binding_invalid');await validateForm(p,original);loaded={p,detailUrl:p.url()};}
   else{loaded=await details(original,{detailUrl:prior.detailUrl,existingPage:p});p=loaded.p;}
-  if(operation==='booking_prepare'){retain(q.proposalId,fingerprint,p);p=null;return{state:'booking_prepared',proposalId:q.proposalId,action:q.action,...q.details,walkIn:!q.details.customer,customerRef:q.details.customer?.id||null,notifications:q.details.customer?'provider_settings':false,customerCreated:false};}
+  if(operation==='booking_prepare'){
+   if(q.action==='cancel'&&q.details.customer){
+    // Inspect the exact confirmation without submitting. Customer dialogs may
+    // differ from walk-ins; keep their contents on the private profile volume.
+    await p.getByRole('button',{name:'Options',exact:true}).click();await p.getByRole('menuitem',{name:'Cancel',exact:true}).click();
+    const review=p.getByRole('dialog',{name:'Are you sure you want to cancel?',exact:true});await review.getByText('No fee will be charged',{exact:true}).waitFor();
+    await writeFile(join(root,'booking-cancel-review-controls.txt'),await review.ariaSnapshot(),{mode:0o600});
+   }else{retain(q.proposalId,fingerprint,p);p=null;}
+   return{state:'booking_prepared',proposalId:q.proposalId,action:q.action,...q.details,walkIn:!q.details.customer,customerRef:q.details.customer?.id||null,notifications:q.details.customer?'provider_settings':false,customerCreated:false};
+  }
   j={proposalId:q.proposalId,fingerprint,notificationSafety,details:q.details,appointmentId:original.appointmentId,detailUrl:loaded.detailUrl,attempted:true,submittedAt:new Date(clock()).toISOString()};
   if(q.action==='reschedule'){
    // Same-day time changes are the verified provider route. Cross-day form

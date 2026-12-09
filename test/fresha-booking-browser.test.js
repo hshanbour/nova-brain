@@ -57,3 +57,15 @@ test('empty deep-link recovery reads only the journalled calendar card and canno
  }
 });
 
+test('customer cancellation preparation inspects the final dialog without submitting or retaining it',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'nova-booking-browser-')),priorId='fresha_proposal_'+'b'.repeat(40),clicks=[];let current='',closed=false;
+ const customer={id:'99001122',name:'Owner Test',email:'owner@example.invalid'};
+ const original={...q.details,durationMinutes:25,customer,appointmentId:'12345',proposalId:priorId,cancelled:false};
+ const request={...q,action:'cancel',details:{...q.details,durationMinutes:25,customer},original};
+ const url='https://partners.fresha.com/calendar/drawer/view-appointment/98765?location_id=139805&focusedBookingId=12345';
+ const control=name=>({async waitFor(){},async isVisible(){return false;},async click(){clicks.push(name);if(name==='Cancel appointment')throw Error('preparation_must_not_submit');}});
+ const dialog={filter(){return this;},async waitFor(){},getByText(){return control('text');},async innerText(){return 'Owner Test\nowner@example.invalid\nHaircut\n4:00 pm • 25m • Hamood';},getByRole(role,{name}={}){return role==='checkbox'?{async count(){return 0;}}:control(name);},async ariaSnapshot(){return 'No fee will be charged\nNotify client';}};
+ const page={async bringToFront(){},setDefaultTimeout(){},async goto(u){current=u;},url(){return current;},getByRole(role,{name}={}){return role==='dialog'?dialog:control(name);},async close(){closed=true;}};
+ try{await mkdir(join(root,'booking-journal'));await writeFile(join(root,'booking-journal',priorId+'.json'),JSON.stringify({receipt:original,detailUrl:url}));const browser=createFreshaBookingBrowser({root,context:{async newPage(){return page;}},verifyBusiness:async()=>true});assert.equal((await browser.run('booking_prepare',request)).state,'booking_prepared');assert.deepEqual(clicks,['Options','Cancel']);assert.equal(closed,true);assert.match(await readFile(join(root,'booking-cancel-review-controls.txt'),'utf8'),/No fee/);await assert.rejects(readFile(join(root,'booking-journal',proposalId+'.json')),{code:'ENOENT'});}finally{await cleanup(root);}
+});
+
