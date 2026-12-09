@@ -3,7 +3,17 @@ import assert from 'node:assert/strict';
 import {mkdtemp,rm,readFile,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {acquireExecutorLock,lockIsStale} from '../src/booking/fresha-executor-lock.js';
+import {acquireExecutorLock,lockIsStale,observeLockProcess} from '../src/booking/fresha-executor-lock.js';
+
+test('signal permission denial preserves a same-boot lock but cannot retain an old-boot lock',async()=>{
+ const denied=()=>{throw Object.assign(Error('denied'),{code:'EPERM'});};
+ const observed=await observeLockProcess(630,{probe:denied,readIdentity:async()=>{throw Object.assign(Error('denied'),{code:'EACCES'});}});
+ assert.equal(observed.alive,true);
+ assert.equal(lockIsStale({pid:630,bootId:'previous'},{...observed,bootId:'current'}),true);
+ assert.equal(lockIsStale({pid:630,bootId:'current'},{...observed,bootId:'current'}),false);
+ assert.equal(lockIsStale({pid:630},{...observed,bootId:'current',bootAtMs:2000,mtimeMs:3000}),false);
+ await assert.rejects(observeLockProcess(630,{probe:()=>{throw Object.assign(Error('unexpected'),{code:'EINVAL'});}}),{code:'EINVAL'});
+});
 test('reused PID after VM restart is stale; a live lock on this boot is not',()=>{
  const observation={alive:true,bootId:'new',startTicks:'42',bootAtMs:2000,mtimeMs:1000};
  assert.equal(lockIsStale({pid:20,bootId:'old',startTicks:'42'},observation),true);
