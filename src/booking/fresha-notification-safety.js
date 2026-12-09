@@ -1,4 +1,17 @@
 const ORIGIN='https://partners.fresha.com';
+// The edit dialog appears before the saved contact values hydrate. Wait for
+// exact values, not just a visible input. A different contact still fails closed.
+export async function waitForNotificationCustomer(d,customer,{attempts=40,pause=()=>new Promise(r=>setTimeout(r,250))}={}){
+ await d.getByRole('button',{name:'Country code, United Kingdom +44',exact:true}).first().waitFor();
+ for(let i=0;i<attempts;i++){
+  const email=(await d.getByRole('textbox',{name:'Email',exact:true}).inputValue()).trim().toLowerCase();
+  const phone=(await d.getByRole('textbox',{name:'Phone',exact:true}).inputValue()).replace(/\D/g,'');
+  const mobile='+'+(phone.startsWith('44')?phone:'44'+phone.replace(/^0/,''));
+  if(email===customer.email.toLowerCase()&&mobile===customer.mobile)return {email,mobile};
+  if(i+1<attempts)await pause();
+ }
+ throw Error('notification_customer_mismatch');
+}
 export function assertEmailOnlyNotifications(observed,customer){
  if(observed.customerId!==customer.id||observed.email.toLowerCase()!==customer.email.toLowerCase()||observed.mobile!==customer.mobile)throw Error('notification_customer_binding_mismatch');
  if(observed.emailEnabled!==true||observed.textEnabled!==false||observed.whatsappEnabled!==false)throw Error('fresha_sms_or_whatsapp_not_suppressed');
@@ -14,10 +27,7 @@ export async function verifyEmailOnlyNotifications(context,customer,clock=Date.n
   await p.goto(ORIGIN+path,{waitUntil:'domcontentloaded'});
   const u=new URL(p.url());if(u.origin!==ORIGIN||u.pathname!==path)throw Error('notification_customer_origin_mismatch');
   const d=p.getByRole('dialog',{name:'Edit client',exact:true}).filter({visible:true}).last();await d.waitFor();
-  const email=await d.getByRole('textbox',{name:'Email',exact:true}).inputValue();
-  const phone=(await d.getByRole('textbox',{name:'Phone',exact:true}).inputValue()).replace(/\D/g,'');
-  await d.getByRole('button',{name:'Country code, United Kingdom +44',exact:true}).first().waitFor();
-  const mobile='+'+(phone.startsWith('44')?phone:'44'+phone.replace(/^0/,''));
+  const {email,mobile}=await waitForNotificationCustomer(d,customer);
   await d.getByRole('button',{name:'Settings',exact:true}).click();
   const read=name=>d.getByRole('checkbox',{name,exact:true}).isChecked();
   const evidence=assertEmailOnlyNotifications({customerId:customer.id,email,mobile,emailEnabled:await read('Send email notifications'),textEnabled:await read('Send text message notifications'),whatsappEnabled:await read('Send WhatsApp message notifications')},customer);

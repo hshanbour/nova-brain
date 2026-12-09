@@ -1,8 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {assertEmailOnlyNotifications,verifyEmailOnlyNotifications} from '../src/booking/fresha-notification-safety.js';
+import {assertEmailOnlyNotifications,verifyEmailOnlyNotifications,waitForNotificationCustomer} from '../src/booking/fresha-notification-safety.js';
 const customer={id:'99001122',email:'owner@example.test',mobile:'+447700900001',notificationPolicy:'email_only_no_sms'};
 const safe={customerId:customer.id,email:customer.email,mobile:customer.mobile,emailEnabled:true,textEnabled:false,whatsappEnabled:false};
+test('waits for hydrated exact identity and never accepts another customer',async()=>{
+ let ready=false,waits=0;
+ const d={getByRole(role,{name}){return{first(){return this;},async waitFor(){},async inputValue(){return ready?(name==='Email'?customer.email:'7700900001'):'';}};}};
+ assert.equal((await waitForNotificationCustomer(d,customer,{attempts:3,pause:async()=>{waits++;ready=true;}})).mobile,customer.mobile);
+ assert.equal(waits,1);
+ await assert.rejects(()=>waitForNotificationCustomer(d,{...customer,email:'other@example.test'},{attempts:2,pause:async()=>{}}),/customer_mismatch/);
+});
 test('no SMS gate requires observed suppression and exact customer; approval cannot bypass it',()=>{
  assert.equal(assertEmailOnlyNotifications(safe,customer).textEnabled,false);
  for(const change of [{textEnabled:true},{whatsappEnabled:true},{textEnabled:undefined},{emailEnabled:false}])assert.throws(()=>assertEmailOnlyNotifications({...safe,...change},customer),/not_suppressed/);
