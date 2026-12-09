@@ -23,3 +23,11 @@ test('lost claim response recovers only the same live lease to the same verified
 });
 test('receipts are lease-bound and customer-bound and strip private provider payloads',async()=>{const f=fixture();const p={kind:'whatsapp',contactId:'contact-a'},j=await f.service.request({operation:'catalogue',requestId:'customer-request'},p),claim=await f.service.next(worker);await assert.rejects(()=>f.service.complete({...claim,workerId:'fresha-wrong-worker',result:{}}),{code:'receipt_binding_invalid'});await f.service.complete({...claim,workerId:worker.workerId,result:{state:'catalogue_read',services:[{name:'Haircut',durationMinutes:25,priceGbp:20,cookie:'secret'}],staff:['Hamood'],auth:'secret'}});await assert.rejects(()=>f.service.result(j.id,{kind:'whatsapp',contactId:'contact-b'}),{code:'booking_access_denied'});const result=await f.service.result(j.id,p);assert.ok(!JSON.stringify(result).includes('secret'));});
 test('mismatched availability receipt cannot become a claimed live slot',async()=>{const f=fixture();await f.service.request({operation:'availability',requestId:'availability-006',date:'2026-11-22',barber:'Hamood',service:'Haircut'});const c=await f.service.next(worker);const r=await f.service.complete({...c,workerId:worker.workerId,result:{state:'availability_read',date:'2026-11-22',barber:'Other',service:'Haircut',times:['2:00 pm']}});assert.equal(r.status,'blocked');assert.equal((await f.service.status()).remindersEnabled,false);});
+
+test('verified cancellation restoration key is durable and cannot be reused with changed preferences',async()=>{
+ const f=fixture(),request={approved:true,action:'restore',customer:{id:'107005986',email:'hamodehshanbour@yahoo.com',mobile:'+447960672981'},testRunId:'synthetic'},key={requestId:'synthetic-cancel-restore'};
+ const first=await f.service.notifications(request,key),j=await f.service.next(worker);
+ await f.service.complete({...j,workerId:worker.workerId,result:{state:'notifications_verified',action:'restore',customerId:request.customer.id,emailEnabled:true,textEnabled:true,whatsappEnabled:true,restorePending:false}});
+ assert.equal((await f.service.notifications(request,key)).id,first.id);assert.equal((await f.service.next(worker)).worked,false);
+ await assert.rejects(()=>f.service.notifications({...request,action:'suppress'},key),{code:'duplicate_request_conflict'});
+});

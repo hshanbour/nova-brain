@@ -24,7 +24,8 @@ export function createBookingConversation({storage,ownerId,modelProvider,operati
   const id='booking_turn_'+createHash('sha256').update(cid+':'+requestId).digest('hex').slice(0,40);const prior=await storage.getActivity(id,ownerId);if(prior){if(prior.metadata.message!==message)throw fail('duplicate_request_conflict');return prior.metadata.response;}
   const conversation=await storage.ensureConversation({id:cid,ownerId,title:'Sharp Cuts customer preview'});if(!conversation)throw fail('conversation_scope_invalid');const history=await storage.listMessages(cid,ownerId,{limit:30});const status=await operations.status();const catalogue=status.catalogue;const selected=proposalId&&bookingWorkflow?await bookingWorkflow.review(proposalId,principal):null;
   const stateId='booking_fields_'+createHash('sha256').update(cid).digest('hex').slice(0,40),saved=await storage.getAutonomyTask?.(stateId,ownerId);
-  const known=saved?.metadata?.slots||Object.fromEntries(fields.filter(k=>selected?.details?.[k]).map(k=>[k,selected.details[k]]));
+  const changedReceipt=selected?.state==='verified'&&selected?.receipt&&saved?.metadata?.verifiedProposalId!==selected.id;
+  const known=changedReceipt?Object.fromEntries(fields.filter(k=>selected.receipt[k]).map(k=>[k,selected.receipt[k]])):saved?.metadata?.slots||Object.fromEntries(fields.filter(k=>selected?.details?.[k]).map(k=>[k,selected.details[k]]));
   const parts=Array.isArray(messageParts)&&messageParts.length<=20&&messageParts.every(x=>typeof x==='string'&&x.length<=2000)?messageParts:[message];
   const explicit=Object.assign({},...parts.map(part=>explicitBookingFields(part,catalogue,clock()))),turnStarted=clock();
   // Persist customer speech before parsing or provider preflight: a validation
@@ -40,7 +41,7 @@ export function createBookingConversation({storage,ownerId,modelProvider,operati
   const modelMs=clock()-turnStarted;
   if(plan.time)try{plan.time=bookingTimeLabel(plan.time);}catch{plan.time='';plan.clearFields=[...new Set([...(plan.clearFields||[]),'time'])];}
   const slots=mergeBookingFields(known,plan,explicit);for(const k of fields)plan[k]=slots[k]||'';
-  if(storage.createAutonomyTask){const metadata={slots,conversationId:cid,updatedAt:new Date(clock()).toISOString(),sourceRequestId:requestId};if(saved){const updated=await storage.updateAutonomyTask(stateId,ownerId,{metadata},saved.stateVersion);if(!updated)throw fail('booking_fields_changed');}else await storage.createAutonomyTask({id:stateId,ownerId,projectId:'sharp-cuts-web',title:'Customer booking details',objective:'Customer-scoped fields; not a booking or permission.',taskType:'booking_fields',maxSteps:1,maxRetries:0,metadata});}
+  if(storage.createAutonomyTask){const metadata={slots,verifiedProposalId:selected?.state==='verified'?selected.id:saved?.metadata?.verifiedProposalId||null,conversationId:cid,updatedAt:new Date(clock()).toISOString(),sourceRequestId:requestId};if(saved){const updated=await storage.updateAutonomyTask(stateId,ownerId,{metadata},saved.stateVersion);if(!updated)throw fail('booking_fields_changed');}else await storage.createAutonomyTask({id:stateId,ownerId,projectId:'sharp-cuts-web',title:'Customer booking details',objective:'Customer-scoped fields; not a booking or permission.',taskType:'booking_fields',maxSteps:1,maxRetries:0,metadata});}
   const collecting=Object.keys(explicit).length>0||['create','availability','reschedule'].includes(plan.intent);
   const missing=missingBookingQuestion(slots);if(collecting&&missing&&!['cancel','confirm'].includes(plan.intent)&&!(plan.intent==='availability'&&slots.service&&slots.barber&&slots.date)){plan.intent='enquiry';plan.reply=missing;}
   else if(collecting&&!missing&&plan.intent==='enquiry'&&!selected?.receipt)plan.intent='create';

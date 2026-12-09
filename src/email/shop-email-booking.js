@@ -36,7 +36,9 @@ export function createShopEmailBooking({storage,ownerId,binding,conversation,wor
     response={proposalId:p.id};t=await patch(t,{response,writeSubmitted:true,state:'waiting'});
    }
    if(!response){
-    const pId=s.metadata.proposalId||g.currentProposalId||g.rootProposalId;
+    const local=s.metadata.proposalId?await workflow.review(s.metadata.proposalId):null;
+    const outstanding=local&&['preparing','awaiting_confirmation','submitted'].includes(local.state);
+    const pId=outstanding?local.id:g.currentProposalId||s.metadata.proposalId||g.rootProposalId;
     const p=pId?await workflow.review(pId):null,offer=s.metadata.offer;
     const token=/\[SC-([a-f0-9]{24})\]/i.exec(input.subject||'')?.[1];
     const confirm=affirmative(input.body),single=(input.messageParts||[input.body]).length===1;
@@ -67,7 +69,8 @@ export function createShopEmailBooking({storage,ownerId,binding,conversation,wor
      // Schedule approval is the finite owner-only acceptance scope, not general
      // reminder activation. The scheduler reads back Fresha again before send.
      const schedules=await scheduledReminders.activate({confirmation:'SCHEDULE_EXACT_OWNER_TEST_ONLY'});
-     if(r.cancelled&&operations.notifications&&!t.metadata.restorationJobId){const n=await operations.notifications(await binding.notificationScope('restore'));t=await patch(t,{restorationJobId:n.id});}
+     // Verified cancellation restores the test preferences in the shared
+     // workflow, including when cancellation came from a reminder button.
      result={text:`${r.cancelled?'Your cancellation is confirmed':p.action==='reschedule'?'Your appointment has been moved':'Your appointment is confirmed'}: ${r.service.trim()} with ${r.barber} on ${r.date} at ${r.time}. Reference: ${r.appointmentId}.`,proposalId:p.id,appointmentId:r.appointmentId,calendarChanged:true,receipt:r,schedules:schedules.records};
     }else if(p.state==='awaiting_confirmation'&&Date.parse(p.expiresAt)>clock()){
      const token=offerToken(p);result={text:customerOffer(p)+' Reply Confirm to this email to approve these exact details, or tell me what you want to change. No booking change has been made.',subject:`Sharp Cuts appointment offer [SC-${token}]`,offer:{proposalId:p.id,token,expiresAt:p.expiresAt},proposalId:p.id,calendarChanged:false};

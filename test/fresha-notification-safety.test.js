@@ -18,7 +18,7 @@ test('no SMS gate requires observed suppression and exact customer; approval can
 test('worker reads exact customer settings without saving, even when SMS remains on',async()=>{
  let url='',closed=0;const clicks=[];
  const d={filter({visible}){assert.equal(visible,true);return this;},last(){return this;},async waitFor(){},getByRole(role,{name}){return{first(){return this;},async waitFor(){},async inputValue(){return name==='Email'?customer.email:'07700900001';},async click(){clicks.push(name);assert.equal(name,'Settings');},async isChecked(){return name!=='Send WhatsApp message notifications';}};}};
- const p={setDefaultTimeout(){},async goto(u){url=u;},url(){return url;},getByRole(){return d;},async close(){closed++;}};
+ const p={async bringToFront(){clicks.push('focus');},setDefaultTimeout(){},async goto(u){url=u;},url(){return url;},getByRole(){return d;},async close(){closed++;}};
  await assert.rejects(()=>verifyEmailOnlyNotifications({newPage:async()=>p},customer),/not_suppressed/);
- assert.equal(url,'https://partners.fresha.com/clients/list/99001122/edit');assert.deepEqual(clicks,['Settings']);assert.equal(closed,1);
+ assert.equal(url,'https://partners.fresha.com/clients/list/99001122/edit');assert.deepEqual(clicks,['focus','Settings']);assert.equal(closed,1);
 });

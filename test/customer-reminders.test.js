@@ -30,6 +30,14 @@ test('cancelled appointment cannot be confirmed again',async()=>{const f=await f
 
 test('read-only link rejects actions even when its appointment is active',async()=>{const f=await fixture(true);await assert.rejects(()=>f.service.action(f.grant.token,{action:'confirm',revision:1,requestId:'readonly-block-1'}),{code:'read_only_reminder_preview'});assert.equal((await f.operations.next(cloud)).worked,false);});
 
+test('only an executor journal proving no submission unlocks a fresh customer offer',async()=>{
+ const f=await fixture();await f.service.action(f.grant.token,{action:'prepare_cancel',revision:1,requestId:'preflight-cancel-1'});await f.finish();await f.service.action(f.grant.token,{action:'commit',revision:1,requestId:'preflight-commit-1',confirmed:true});let j=await f.operations.next(cloud);
+ await f.operations.complete({...j,workerId:cloud.workerId,result:{state:'blocked',reason:'notification_preflight_load_timeout'}});assert.ok((await f.service.review(f.grant.token)).pending);
+ await f.service.recover(f.grant.token);j=await f.operations.next(cloud);assert.equal(j.operation,'booking_reconcile');await f.operations.complete({...j,workerId:cloud.workerId,result:{state:'blocked',reason:'no_provider_submission_recorded',submissionRecorded:false}});
+ const v=await f.service.review(f.grant.token);assert.equal(v.pending,null);assert.equal(v.prepared,null);assert.equal(v.cancelled,false);assert.equal(v.lastResult.kind,'not_submitted');assert.equal((await f.operations.next(cloud)).worked,false);
+ await assert.rejects(()=>f.service.action(f.grant.token,{action:'commit',revision:1,requestId:'preflight-stale-consent',confirmed:true}),{code:'final_confirmation_required'});
+});
+
 test('attendance confirmation does not silently carry to a different appointment time',async()=>{
  const f=await fixture();await f.service.action(f.grant.token,{action:'confirm',revision:1,requestId:'attendance-before-move'});await f.finish();let v=await f.service.review(f.grant.token);assert.equal(v.attendance,'confirmed');
  await f.service.action(f.grant.token,{action:'availability',revision:v.revision,requestId:'availability-after-confirm',date:'2026-12-05'});const j=await f.operations.next(cloud);await f.operations.complete({...j,workerId:cloud.workerId,result:{state:'availability_read',date:'2026-12-05',service:'Haircut',barber:'Hamood',times:['11:30 am']}});

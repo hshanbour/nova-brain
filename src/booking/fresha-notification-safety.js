@@ -21,7 +21,7 @@ export function assertEmailOnlyNotifications(observed,customer){
 // can bypass this check. Run immediately before every customer booking write.
 export async function verifyEmailOnlyNotifications(context,customer,clock=Date.now){
  if(customer.notificationPolicy!=='email_only_no_sms')throw Error('no_sms_policy_required');
- const p=await context.newPage();p.setDefaultTimeout(30000);
+ const p=await context.newPage();p.setDefaultTimeout(30000);await p.bringToFront();
  try{
   const path=`/clients/list/${customer.id}/edit`;
   await p.goto(ORIGIN+path,{waitUntil:'domcontentloaded'});
@@ -32,5 +32,8 @@ export async function verifyEmailOnlyNotifications(context,customer,clock=Date.n
   const read=name=>d.getByRole('checkbox',{name,exact:true}).isChecked();
   const evidence=assertEmailOnlyNotifications({customerId:customer.id,email,mobile,emailEnabled:await read('Send email notifications'),textEnabled:await read('Send text message notifications'),whatsappEnabled:await read('Send WhatsApp message notifications')},customer);
   return {...evidence,verifiedAt:new Date(clock()).toISOString()};
+ }catch(e){
+  if(e.name==='TimeoutError')throw Object.assign(Error('notification_preflight_load_timeout'),{cause:e});
+  throw e;
  }finally{await p.close();}
 }
