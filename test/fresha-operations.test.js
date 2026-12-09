@@ -31,3 +31,13 @@ test('verified cancellation restoration key is durable and cannot be reused with
  assert.equal((await f.service.notifications(request,key)).id,first.id);assert.equal((await f.service.next(worker)).worked,false);
  await assert.rejects(()=>f.service.notifications({...request,action:'suppress'},key),{code:'duplicate_request_conflict'});
 });
+
+test('unchanged reschedule recovery requires an exact original read receipt, not a desired-time or another-customer claim',async()=>{
+ for(const changed of [null,'time','customerRef','appointmentId']){
+  const f=fixture(),original={appointmentId:'99001122',date:'2026-11-22',time:'2:00 pm',start:'2026-11-22T14:00Z',end:'2026-11-22T14:25Z',service:'Haircut',barber:'Hamood',durationMinutes:25,customerRef:'test-customer',cancelled:false},proposalId='fresha_proposal_'+'b'.repeat(40);
+  await f.service.enqueueBooking({operation:'booking_reconcile',requestId:'unchanged-recovery-'+String(changed),request:{testOnly:true,action:'reschedule',proposalId,details:{...original,time:'2:30 pm'},original}});
+  const j=await f.service.next({...worker,connection:{...worker.connection,localOnly:false}}),observed={...original};if(changed)observed[changed]='wrong';
+  const r=await f.service.complete({...j,workerId:worker.workerId,result:{state:'booking_unchanged',proposalId,action:'reschedule',appointmentId:original.appointmentId,originalReceipt:observed,reason:'original_booking_unchanged'}});
+  assert.equal(r.status,'blocked');assert.equal(r.result.originalVerified===true,changed===null);assert.notEqual(r.result.state,'booking_verified');
+ }
+});

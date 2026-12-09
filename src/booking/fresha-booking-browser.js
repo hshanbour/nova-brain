@@ -89,7 +89,18 @@ export function createFreshaBookingBrowser({context,root,verifyBusiness,clock=Da
  }
  async function verified(q,j){
   j=await identify(j);const expected={...q.details,appointmentId:j.appointmentId};
-  const result=await details(expected,{cancelled:q.action==='cancel',detailUrl:j.detailUrl});await result.p.close();
+  let result;
+  try{result=await details(expected,{cancelled:q.action==='cancel',detailUrl:j.detailUrl});}
+  catch(error){
+   if(error.message!=='booking_summary_mismatch'||q.action!=='reschedule'||q.original?.appointmentId!==j.appointmentId)throw error;
+   // A failed move is not a successful reschedule. Positively read the original
+   // exact booking, retaining the attempted journal and requiring new consent.
+   const original=await details(q.original,{detailUrl:j.detailUrl});
+   try{if(await original.p.getByText('Cancelled',{exact:true}).isVisible())throw Error('original_booking_cancelled');}
+   finally{await original.p.close();}
+   return{state:'booking_unchanged',proposalId:q.proposalId,action:q.action,appointmentId:j.appointmentId,originalReceipt:{...q.original,observedAt:new Date(clock()).toISOString()},reason:'original_booking_unchanged'};
+  }
+  await result.p.close();
   const receipt={state:'booking_verified',proposalId:q.proposalId,action:q.action,...q.details,appointmentId:j.appointmentId,cancelled:q.action==='cancel',walkIn:!q.details.customer,customerRef:q.details.customer?.id||null,customerCreated:false,notificationSafety:j.notificationSafety||null,notifications:q.details.customer?'provider_settings':false,observedAt:new Date(clock()).toISOString()};
   await save(q.proposalId,{...j,detailUrl:result.detailUrl,receipt});return receipt;
  }
@@ -162,5 +173,5 @@ export function createFreshaBookingBrowser({context,root,verifyBusiness,clock=Da
    await save(q.proposalId,j);await d.getByRole('button',{name:'Cancel appointment',exact:true}).click();await d.getByRole('button',{name:'Cancel appointment',exact:true}).waitFor({state:'hidden'});
   }
   stage=mark('readback');return await verified(q,j);
- }catch(e){const persisted=q?.proposalId?await load(q.proposalId).catch(()=>null):null;await writeFile(join(root,'booking-failure.json'),JSON.stringify({at:new Date(clock()).toISOString(),proposalId:q?.proposalId,operation,stage,submissionRecorded:persisted?.attempted===true,appointmentId:persisted?.appointmentId||null,error:e.name==='TimeoutError'?'timeout':'provider_control',browserOperation:/(?:page|locator)\.[A-Za-z]+/.exec(e.message||'')?.[0]||null}),{mode:0o600}).catch(()=>{});try{if(p&&!persisted?.attempted&&origin(p).pathname.includes('new-appointment'))await writeFile(join(root,'booking-failure-controls.txt'),await p.getByRole('dialog').last().ariaSnapshot({timeout:2000}),{mode:0o600});}catch{}return{state:persisted?.attempted?'uncertain':'blocked',proposalId:q?.proposalId,reason:/^[a-z_]{1,80}$/.test(e.message)?e.message:'provider_'+stage+'_needs_inspection',submissionRecorded:persisted?.attempted===true};}finally{await p?.close().catch(()=>{});timing?.end();}}};
+ }catch(e){const persisted=q?.proposalId?await load(q.proposalId).catch(()=>null):null;await writeFile(join(root,'booking-failure.json'),JSON.stringify({at:new Date(clock()).toISOString(),proposalId:q?.proposalId,operation,stage,submissionRecorded:persisted?.attempted===true,appointmentId:persisted?.appointmentId||null,error:e.name==='TimeoutError'?'timeout':'provider_control',browserOperation:/(?:page|locator)\.[A-Za-z]+/.exec(e.message||'')?.[0]||null}),{mode:0o600}).catch(()=>{});try{if(p&&persisted?.attempted&&stage==='reschedule_save'){origin(p);await writeFile(join(root,'booking-save-failure-controls.txt'),await p.getByRole('dialog').last().ariaSnapshot({timeout:2000}),{mode:0o600});}if(p&&!persisted?.attempted&&origin(p).pathname.includes('new-appointment'))await writeFile(join(root,'booking-failure-controls.txt'),await p.getByRole('dialog').last().ariaSnapshot({timeout:2000}),{mode:0o600});}catch{}return{state:persisted?.attempted?'uncertain':'blocked',proposalId:q?.proposalId,reason:/^[a-z_]{1,80}$/.test(e.message)?e.message:'provider_'+stage+'_needs_inspection',submissionRecorded:persisted?.attempted===true};}finally{await p?.close().catch(()=>{});timing?.end();}}};
 }
