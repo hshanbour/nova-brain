@@ -1,11 +1,17 @@
 import PostalMime from 'postal-mime';
 const allowed=new Set(['hamodehshanbour@yahoo.com','hamodehshanbour@outlook.com']);
-// Only Cloudflare's FIRST receiving authentication field is authoritative. A
-// deliberately narrow grammar fails closed on unusual/ambiguous result syntax.
+// Remove RFC comments before interpreting results. Cloudflare puts ordinary
+// explanatory SPF comments here; semicolons inside comments are not methods.
+function withoutComments(value){let out='',depth=0,quoted=false,escape=false;
+ for(const ch of value){if(escape){if(!depth)out+=ch;escape=false;continue;}if(ch==='\\'){escape=true;if(!depth)out+=ch;continue;}if(!depth&&ch==='"'){quoted=!quoted;out+=ch;continue;}if(!quoted&&ch==='('){if(++depth>8)return null;continue;}if(!quoted&&ch===')'){if(!depth)return null;depth--;if(!depth)out+=' ';continue;}if(!depth)out+=ch;}
+ return depth||quoted||escape?null:out;
+}
+// Only Cloudflare's FIRST receiving authentication field is authoritative.
 export function authResult(headers,from){
  const first=headers.find(h=>h.key.toLowerCase()==='authentication-results')?.value||'';
- if(!/^mx\.cloudflare\.net\s*;/i.test(first)||/["()]/.test(first))return null;
- const parts=first.split(';').slice(1).map(s=>s.trim());
+ if(!/^mx\.cloudflare\.net\s*;/i.test(first))return null;
+ const clean=withoutComments(first);if(clean===null||clean.includes('"'))return null;
+ const parts=clean.split(';').slice(1).map(s=>s.trim());
  const dmarc=parts.filter(s=>/^dmarc\s*=/i.test(s));
  if(dmarc.length!==1||!/^dmarc=pass(?:\s|$)/i.test(dmarc[0])||!parts.some(s=>/^dkim=pass(?:\s|$)/i.test(s)))return null;
  const domain=from.split('@')[1],claimed=/\bheader\.from=([^\s;]+)/i.exec(dmarc[0])?.[1];
