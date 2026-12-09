@@ -36,7 +36,8 @@ export function validateAgentRequest(value) {
     throw new ValidationError("Request body must be a JSON object.");
   }
 
-  const message = optionalString(value.message, "message", { maxLength: 4_000 });
+  // Longer composer dictation is explicit; live Voice keeps its existing bound.
+  const message = optionalString(value.message, "message", { maxLength: value.context?.composerDictation === true && value.context?.voice !== true ? 60_000 : 4_000 });
 
   if (!message) {
     throw new ValidationError("message is required.");

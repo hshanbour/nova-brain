@@ -68,16 +68,22 @@
           </section>
           <form class="composer" id="composer">
             <label class="sr-only" for="messageInput">Message Nova Brain</label>
-            <textarea id="messageInput" name="message" rows="1" maxlength="12000" placeholder="Tell Nova what you want to accomplish…" required></textarea>
+            <textarea id="messageInput" name="message" rows="1" placeholder="Tell Nova what you want to accomplish…" required></textarea>
             <span id="composerVoiceWaveform" data-voice-state="idle" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span>
             <div class="composer-actions">
-                <button class="dictation-action dictation-send" id="composerVoiceSendButton" type="button" hidden>Send immediately</button>
               <button class="icon-button voice-button" id="voiceButton" type="button" data-voice-state="idle" aria-pressed="false" aria-describedby="composerVoiceStatus" aria-label="Dictate message" title="Dictate message"><span></span></button>
               <button class="icon-button conversation-voice-button" id="voiceModeButton" type="button" aria-label="Start Nova voice conversation" title="Start Nova voice conversation"><span aria-hidden="true">≋</span><span class="sr-only">Voice</span></button>
               <button class="send-button" id="sendButton" type="submit" aria-label="Send message"><span>Send</span><span class="send-arrow">↑</span></button>
             </div>
           </form>
           <div class="composer-voice-meta"><span>Automatic English + العربية</span><span id="composerVoiceStatus" role="status" aria-live="polite">Microphone ready · Arabic + English auto-detect</span><span id="composerVoiceError" role="alert"></span></div>
+          <div class="composer-voice-meta" id="dictationRecovery">
+            <button type="button" class="secondary-button" id="dictationRestore" hidden>Restore retained dictation</button>
+            <button type="button" class="secondary-button" id="dictationRetry" hidden>Retry failed section</button>
+            <button type="button" class="secondary-button" id="dictationDownload" hidden>Download recording</button>
+            <button type="button" class="secondary-button" id="dictationDiscard" hidden>Discard retained audio / new recording</button>
+            <small>Dictation never sends automatically. Recovery audio stays in this browser until discarded or cleared after 7 days on your next visit. Keep this tab open and the device awake while recording.</small>
+          </div>
           <p class="composer-note">Nova can make mistakes. Review important actions before approval.</p>
         </div>
       </section>

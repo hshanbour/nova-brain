@@ -6,7 +6,7 @@ await requireSyntheticSession();
 import { ownerMemoryClient } from "./memory-client.js";
 import { selectWorkspace } from "./workspace-navigation.js";
 import { conversationTitle, createConversationBindingState, createConversationHistory } from "./conversation-history.js";
-import { createComposerVoiceControl } from "./voice-input.js";
+import { createLongDictationControl } from "./long-dictation.js";
 import { createVoiceOutput, hasLanguageVoice } from "./voice-output.js";
 import { createVoiceV2Client } from "./voice-v2-client.js";
 import { createAudioPlayback, createMediaVoiceCapture, novaMicrophoneConstraints } from "./voice-capture.js";
@@ -402,12 +402,13 @@ async function sendMessage(message,{autoSpeakResponse=true,throwOnError=false,si
 
 composer.addEventListener("submit", (event) => {
   event.preventDefault();
+  if (voiceControl.blocksSend()) return;
   if (conversationBinding.pending) return;
   if (pending) { activeSendController?.abort(); return; }
   const message = input.value.trim(); if (!message) return;
   voiceControl.commit(); stopVoiceActivity(); input.value = ""; resizeInput();
   const controller = new AbortController(); activeSendController = controller;
-  sendMessage(message,{signal:controller.signal}).finally(()=>{if(activeSendController===controller)activeSendController=null;});
+  sendMessage(message,{signal:controller.signal,...(voiceControl.hasDictation()?{context:{composerDictation:true}}:{})}).finally(()=>{if(activeSendController===controller)activeSendController=null;});
 });
 input.addEventListener("input", resizeInput);
 input.addEventListener("keydown", (event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); composer.requestSubmit(); } });
@@ -738,7 +739,7 @@ document.querySelector("#testVoiceButton").addEventListener("click",()=>{showVoi
 
 const voiceButton=document.querySelector("#voiceButton");
 const voiceClient=createVoiceV2Client({getFamiliarityConsent:()=>speakerFamiliarity.getConsentToken()});
-const voiceControl=createComposerVoiceControl({input,button:voiceButton,sendNowButton:document.querySelector("#composerVoiceSendButton"),statusTarget:document.querySelector("#composerVoiceStatus"),errorTarget:document.querySelector("#composerVoiceError"),waveformTarget:document.querySelector("#composerVoiceWaveform"),resizeInput,onSendImmediately:()=>composer.requestSubmit(),transcribe:({audio,mimeType,durationSeconds})=>voiceClient.transcribe({audio,mimeType,durationSeconds,relevanceContext:{voice_session_engaged:false,composer_dictation:true}}),dependencies:{mediaDevices:window.navigator?.mediaDevices,MediaRecorder:window.MediaRecorder,AudioContext:window.AudioContext||window.webkitAudioContext,storage:window.localStorage,getAudioConstraints:microphoneConstraints}});
+const voiceControl=createLongDictationControl({input,button:voiceButton,statusTarget:document.querySelector('#composerVoiceStatus'),errorTarget:document.querySelector('#composerVoiceError'),waveformTarget:document.querySelector('#composerVoiceWaveform'),resizeInput,getAudioConstraints:microphoneConstraints});
 document.querySelector("#voiceInputSupport").textContent=voiceControl.controller.supported?"Nova records locally, then its server transcription automatically handles English, Arabic and mixed speech.":"Microphone recording is unavailable in this browser.";
 if(!voiceControl.controller.supported){voiceButton.classList.add("unsupported");voiceButton.title="Voice input is not supported in this browser";}
 const voiceModeButton=document.querySelector("#voiceModeButton");const voiceModeStatus=document.querySelector("#voiceModeStatus");

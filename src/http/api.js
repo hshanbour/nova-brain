@@ -1,4 +1,5 @@
 import { readFormBody, readJsonBody, readMultipartUpload } from "./body.js";
+import {transcribeDictation} from '../voice/dictation-service.js';
 import {CUSTOMER_PUBLIC_HOST,publicCustomerRouteAllowed} from './customer-public-surface.js';
 import {createSpeakerDiagnostic} from '../voice/speaker-diagnostic.js';
 import {usesServiceAuthentication} from "../identity/console-access.js";
@@ -808,7 +809,7 @@ export function createApi({
         if (request.method === "POST" && pathname === "/api/agent") {
           await ready();
           const input = validateAgentRequest(
-            await readJsonBody(request, config.maxBodyBytes),
+            await readJsonBody(request, Math.max(config.maxBodyBytes, 256_000)),
           );
           const requestController = new AbortController();
           let verifiedAccountVoice=false;
@@ -1054,6 +1055,20 @@ export function createApi({
           // and Brain persistence paths; recognition retains only its safe audit above.
           sendJson(response, 200, { speaker, verificationStatus });
           return;
+        }
+        if (request.method === 'POST' && pathname === '/api/composer/dictation') {
+          if (!authorizeConsole || !sameOriginRequest(request) || !request.headers.origin) {sendJson(response,403,{error:'Signed-in same-origin dictation required.'});return;}
+          const input = await readJsonBody(request, 2_700_000);
+          const started = Date.now();
+          let result;
+          try { result = await transcribeDictation(input, {config}); }
+          catch(error) {
+            logger.error('Composer dictation section failed', {requestId, index:Number.isInteger(input.index)?input.index:null, code:error.code || error.name, upstreamStatus:error.upstreamStatus || null});
+            const known = error instanceof VoiceValidationError || error instanceof VoiceUnavailableError || error instanceof VoiceProviderError || error instanceof VoiceTimeoutError;
+            sendJson(response,error instanceof VoiceValidationError?400:error instanceof VoiceUnavailableError?503:502,{error:known?error.message:'Dictation could not reach its transcription service. Your audio is retained; retry this section.',code:'COMPOSER_DICTATION_FAILED'});return;
+          }
+          logger.info('Composer dictation section completed', {requestId, recordingId: /^[0-9a-f-]{36}$/i.test(input.recordingId || '') ? input.recordingId : null, index: Number.isInteger(input.index) ? input.index : null, durationSeconds: result.durationSeconds, elapsedMs: Date.now()-started, characters: result.transcript.length, providerRequestId: result.providerRequestId || null});
+          sendJson(response, 200, result); return;
         }
         if (request.method === "POST" && pathname === "/api/voice/transcribe") {
           const input = await readJsonBody(
