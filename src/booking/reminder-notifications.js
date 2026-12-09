@@ -9,7 +9,7 @@ export function createReminderNotifications({storage,ownerId,ownerCustomerTest,w
  return{
   async tick(){
    const g=await ownerCustomerTest.review().catch(()=>({configured:false}));
-   if(!g.configured||!g.testRunId||g.whatsappClosedAt||!g.whatsappStartedAt||Date.parse(g.whatsappExpiresAt)<=clock()||!g.appointmentId||!g.rootProposalId)return{worked:false};
+   if(!g.configured||!g.testRunId||g.whatsappClosedAt||!g.notificationsApproved||!Number.isFinite(Date.parse(g.expiresAt))||Date.parse(g.expiresAt)<=clock()||!g.appointmentId||!g.rootProposalId)return{worked:false};
    if(await storage.getAutonomyTask(idFor(g.appointmentId),ownerId))return{worked:false};
    // The fresh owner-only acceptance grant authorises one reminder after the
    // calendar receipt. This never enables general reminders or campaign sends.

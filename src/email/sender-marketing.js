@@ -1,5 +1,5 @@
 import {createHash} from "node:crypto";
-import {SENDER_FREE_BRANDING} from "./sender-free-branding.js";
+import {SENDER_FREE_BRANDING,SENDER_FREE_BRANDING_CURRENT} from "./sender-free-branding.js";
 import {mailboxProviderCounts} from './sharp-cuts-launch-evidence.js';
 
 const API_ORIGIN="https://api.sender.net";
@@ -151,12 +151,12 @@ export function createSenderMarketingClient({config,fetchImpl=globalThis.fetch,t
       // Sender's saved HTML editor converts its legacy unsubscribe token to Liquid.
       // Canonicalise only that exact observed conversion; preserve every other byte.
       const normalize=value=>String(value??'').replace(/\r\n/g,'\n').replaceAll('{{ unsubscribe_link }}','{$unsubscribe_link}').trim();
-      const canonicalProviderHtml=value=>normalize(value).replace(SENDER_FREE_BRANDING+'</body> </html>','</body></html>');
+      const canonicalProviderHtml=value=>normalize(value).replace(SENDER_FREE_BRANDING+'</body> </html>','</body></html>').replace(SENDER_FREE_BRANDING_CURRENT+'</body> </html>','</body></html>');
       const actualHtml=c.html?.html_content??c.content??'';
       const copyMatches=c.subject===copy.subject&&c.preheader===copy.preheader&&c.from==='Sharp Cuts'&&c.reply_to===copy.replyTo;
       const expectedNormalized=normalize(html),actualNormalized=canonicalProviderHtml(actualHtml);
       const htmlMatches=actualNormalized===expectedNormalized;
-      const htmlComparison={actualLength:actualNormalized.length,expectedLength:expectedNormalized.length,providerBrandingPresent:String(actualHtml).includes(SENDER_FREE_BRANDING)};
+      const htmlComparison={actualLength:actualNormalized.length,expectedLength:expectedNormalized.length,providerBrandingPresent:[SENDER_FREE_BRANDING,SENDER_FREE_BRANDING_CURRENT].some(footer=>String(actualHtml).includes(footer))};
       const errors=(validation.errors||[]).map(e=>String(e.title||'Provider restriction').slice(0,180));
       const warnings=(validation.warnings||[]).map(e=>String(e.title||'Provider warning').slice(0,180));
       const followupDisabled=c.auto_followup_active===false||c.auto_followup_active===0;

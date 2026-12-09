@@ -143,6 +143,8 @@ test('exact provider Free footer is recognised but unexpected footer edits fail 
  const verify=async(content)=>{const client=createSenderMarketingClient({config:CONFIG,fetchImpl:async url=>Response.json(url.endsWith('/errors')?{errors:[],warnings:[]}:{data:{id:'draft_1',subject:'S',preheader:'P',reply_to:copy.replyTo,from:'Sharp Cuts',campaign_groups:['group_90day'],status:'DRAFT',auto_followup_active:false,html:{html_content:content}}})});return client.inspectPreparedCampaign({campaignId:'draft_1',copy,html});};
  const persisted=html.replace('</body></html>',SENDER_FREE_BRANDING+'</body> </html>');
  assert.equal((await verify(persisted)).htmlMatches,true);
+ assert.equal((await verify(persisted.replace('https://www.sender.net/?','https://www.sender.net/created-by/email/?'))).htmlMatches,true);
+ assert.equal((await verify(persisted.replace('https://www.sender.net/?','https://unexpected.example/?'))).htmlMatches,false);
  assert.equal((await verify(persisted.replace('Powered by Sender.net','Other message'))).htmlMatches,false);
  assert.equal((await verify(persisted.replace('Approved','Changed'))).htmlMatches,false);
 });
