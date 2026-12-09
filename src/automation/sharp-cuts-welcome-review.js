@@ -1,4 +1,5 @@
 import {renderSharpCutsWelcome} from '../email/sharp-cuts-welcome-creative.js';
+import {SHARP_CUTS_LAUNCH_EVIDENCE} from '../email/sharp-cuts-launch-evidence.js';
 import {withSenderRestriction} from '../email/sender-restriction.js';
 import {createHash} from 'node:crypto';
 import {SHARP_CUTS_BOOKING_URL} from './sharp-cuts-campaign.js';
@@ -21,7 +22,7 @@ export const WELCOME_EVIDENCE=Object.freeze({
   mobileCountries:{GB:1304,LV:2,DE:1,IT:1,LC:1,AE:1,NZ:1,GH:1},
   fresha:{profiles:1999,upcomingBookingProfiles:52,winback90NoFutureBooking:1724,segmentId:'44230',
     note:'Read in the authenticated Fresha UI on 20 Nov. These are live segment totals, not a matched campaign recipient export. The frozen cohort is preserved; new clients are not added.'},
-  sender:{plan:'Free Forever',subscriberLimit:2500,emailLimit:15000,activeSubscribers:1241,emailsUsed:2,uniqueEmailed:2,renewsOn:'2026-12-02',monthlyCost:0,currency:'USD',brandingRequired:true,source:'Authenticated Sender Billing and Email usage, 20 Nov 2026, 19:40 GMT; snapshot, not live send permission'},
+  sender:{plan:'Free Forever',subscriberLimit:2500,emailLimit:15000,activeSubscribers:1241,emailsUsed:1,uniqueEmailed:1,renewsOn:'2027-01-02',monthlyCost:0,currency:'USD',brandingRequired:true,source:'Authenticated Sender Billing, 9 Dec 2026, 11:31 GMT; dated snapshot, not live send permission'},
   whatsapp:{walletUsd:9.993,minimumTopupUsd:10,limitPer24Hours:250,approvedMarketingTemplates:0,source:'Authenticated SharpCutsNova provider and wallet review, 20 Nov 2026'},
   emailReconciliation:{checkedAt:'2026-11-20T13:22:22.730Z',eligibleBeforeProvider:1240,marketingOptOut:254,blocked:22,sharedAddress:3,upcomingBooking:39,missingCurrent:0,unknownPreference:0,
     audienceHash:'f847215b4f330d5adb478e84e72274a92c0747ac22fc04dae60034546bdec6f7',
@@ -81,7 +82,7 @@ export function createWelcomeReview({storage,ownerId,customerReader,senderClient
     const audienceMatched=suppression.checked===true&&suppression.groupId===WELCOME_PROVIDER_PREPARATION.groupId&&suppression.groupCount===1240&&suppression.groupRestricted===0&&suppression.audienceHash===WELCOME_EVIDENCE.emailReconciliation.audienceHash;
     const preparationReady=prepared.ready===true&&audienceMatched&&prepared.recipientCount===1240&&prepared.submitted===0;
     const reconciliation=describeCampaignSource(source?.emailSource,source?.channels?.email?.verifiedEligible,provider);
-    const blockers=['Email: 1,240 addresses pass the fresh Fresha permission, blocked-client, duplicate and upcoming-booking checks. Recheck current provider suppressions and bookings immediately before any separately approved transfer or launch.',
+    const blockers=[SHARP_CUTS_LAUNCH_EVIDENCE.launch,'Email: the 1,240-address shortlist passed Fresha checks on 20 November, not today. Reconcile current consent, blocked clients and booking exclusions before launch.',
       ...(audienceMatched?[]:['The imported Sender audience must match the approved 1,240-address fingerprint with no restricted group members. Current verification is incomplete or differs.']),
       ...(prepared.ready?[]:['The unsent Sender draft still needs matching copy, HTML, sender, group, disabled follow-up and successful provider validation.']),
       'WhatsApp requires channel-specific marketing permission and an approved marketing template; none is evidenced for this campaign.',
@@ -90,7 +91,7 @@ export function createWelcomeReview({storage,ownerId,customerReader,senderClient
     if(provider.status==='unavailable')blockers.unshift('Current Sender API readiness could not be read. Historical billing evidence is labelled separately.');
     return {projectId,campaignId:'sharp-cuts-welcome-back',title:'Welcome back / Fresh new look',status:review?'saved_for_review':'prepared_for_review',checkedAt:clock().toISOString(),
       ownerTest:withSenderRestriction(ev.status==='fulfilled'?ev.value.find(e=>e.action==='sharp_cuts_welcome_test_receipt')?.metadata?.receipt||null:null),
-      evidence:WELCOME_EVIDENCE,reconciliation,provider,suppression,copy,emailHtml:welcomeEmailHtml(copy),costs:welcomeCosts(),
+      evidence:WELCOME_EVIDENCE,reconciliation,provider,suppression,copy,emailHtml:welcomeEmailHtml(copy),providerPreviewHtml:prepared.previewHtml||null,acceptance:SHARP_CUTS_LAUNCH_EVIDENCE,costs:welcomeCosts(),
       preparation:{...WELCOME_PROVIDER_PREPARATION,audienceMatched,ready:preparationReady,provider:prepared},
       audience:{emailAddressCandidates:1558,emailFreshaEligible:1240,mobileCandidates:1312,whatsappReachability:'Not checked for this audience',emailLaunchEligible:null,whatsappLaunchEligible:null,
         note:'1,562 preserved staged email profiles are not 1,562 unique email addresses. No customer was removed or added. Counts describe the original export, not a live refreshed customer list.'},

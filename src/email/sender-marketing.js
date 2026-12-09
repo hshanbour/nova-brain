@@ -1,5 +1,6 @@
 import {createHash} from "node:crypto";
 import {SENDER_FREE_BRANDING} from "./sender-free-branding.js";
+import {mailboxProviderCounts} from './sharp-cuts-launch-evidence.js';
 
 const API_ORIGIN="https://api.sender.net";
 const FREE_EMAIL_DOMAINS=new Set(["gmail.com","googlemail.com","yahoo.com","outlook.com","hotmail.com","live.com"]);
@@ -134,6 +135,7 @@ export function createSenderMarketingClient({config,fetchImpl=globalThis.fetch,t
         active:rows.filter(r=>r.status?.email==='active'&&!r.unsubscribed_at&&!r.bounced_at).length,
         restricted:rows.filter(r=>r.status?.email!=='active'||r.unsubscribed_at||r.bounced_at).length,
         groupId,groupCount:members.length,groupRestricted:members.filter(r=>r.status?.email!=='active'||r.unsubscribed_at||r.bounced_at).length,
+        groupActiveByMailboxProvider:mailboxProviderCounts(members.filter(r=>r.status?.email==='active'&&!r.unsubscribed_at&&!r.bounced_at)),checkedAt:new Date().toISOString(),
         audienceHash:groupId?digest(JSON.stringify(members.map(r=>String(r.email).trim().toLowerCase()).sort())):null,
         contactsChanged:0};}catch(error){return {checked:false,total:null,restricted:null,reason:['sender_inventory_incomplete','sender_inventory_total_mismatch','sender_authentication_required','sender_account_restricted','sender_rate_limited','sender_request_rejected','sender_provider_failed','sender_timeout','sender_transport_failed'].includes(error.code)?error.code:'sender_inventory_unavailable',...(error.paginationEvidence?{paginationEvidence:error.paginationEvidence}:{}),contactsChanged:0};}
     },
@@ -161,6 +163,7 @@ export function createSenderMarketingClient({config,fetchImpl=globalThis.fetch,t
       const count=v=>Number.isSafeInteger(v)&&v>=0?v:null;
       return {checked:true,campaignId,status:c.status,groupId,recipientCount:count(c.recipient_count),submitted:count(c.sent_count),
         scheduleTime:c.schedule_time??null,sentTime:c.sent_time??null,copyMatches,htmlMatches,htmlHash:digest(actualHtml),htmlComparison,followupDisabled,errors,warnings,
+        previewHtml:String(actualHtml).replaceAll('{{ unsubscribe_link }}','https://campaign-statistics.com/unsubscribe_preview/en').replaceAll('{$unsubscribe_link}','https://campaign-statistics.com/unsubscribe_preview/en'),
         ready:c.status==='DRAFT'&&!c.schedule_time&&!c.sent_time&&copyMatches&&htmlMatches&&followupDisabled&&!errors.length,
         opens:count(c.opens),clicks:count(c.clicks),bounces:count(c.bounces_count),delivered:null,contactsChanged:0};
     },
