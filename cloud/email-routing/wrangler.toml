@@ -1,0 +1,9 @@
+name = "nova-sharp-cuts-owner-email"
+main = "worker.js"
+compatibility_date = "2026-09-01"
+account_id = "93893784216e7e5049abbb933ce75281"
+workers_dev = false
+preview_urls = false
+
+[observability]
+enabled = false

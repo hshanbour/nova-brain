@@ -260,6 +260,7 @@ export function createApi({
   gmailService,
   shopGmail,
   shopEmailOperations,
+  cloudShopInbox,
   scheduledReminders,
   phoneService,
   whatsappService,
@@ -363,6 +364,12 @@ export function createApi({
           const script=`const p=new URLSearchParams(location.search);const input={code:p.get('code'),state:p.get('state'),error:p.get('error')};history.replaceState(null,'',location.pathname);fetch(location.pathname,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(input)}).then(async r=>{const b=await r.json();if(!r.ok)throw Error(b.error||'Reconnect failed');location.replace('/?gmail=connected#tools');}).catch(e=>{document.getElementById('status').textContent=e.message;});`;
           response.setHeader('Cache-Control','no-store');response.setHeader('Referrer-Policy','no-referrer');response.setHeader('Content-Type','text/html; charset=utf-8');response.setHeader('Content-Security-Policy',`default-src 'none'; script-src 'sha256-${createHash('sha256').update(script).digest('base64')}'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'`);
           response.statusCode=200;response.end(`<!doctype html><title>Reconnect Nova Gmail</title><p id="status">Completing your authorised Gmail reconnection…</p><script>${script}</script>`);return;
+        }
+        if(pathname==='/api/customer/sharp-cuts/email-inbound'){
+          response.setHeader('Cache-Control','no-store');
+          if(!connectedPreview||!cloudShopInbox||request.method!=='POST'){sendJson(response,403,{error:'Signed shop email required.'});return;}
+          const chunks=[];let size=0;for await(const chunk of request){const bytes=Buffer.from(chunk);size+=bytes.length;if(size>16384){sendJson(response,413,{error:'Email too large.'});return;}chunks.push(bytes);}const raw=Buffer.concat(chunks).toString('utf8');
+          try{await ready();sendJson(response,202,await cloudShopInbox.receive(raw,request.headers));}catch(e){sendJson(response,e.statusCode||503,{error:e.statusCode?e.code:'email_intake_unavailable'});}return;
         }
         if(pathname==='/api/customer/sharp-cuts/reminder'){
           response.setHeader('Cache-Control','no-store');response.setHeader('Referrer-Policy','no-referrer');
@@ -3000,6 +3007,7 @@ export function createApi({
         }
 
         if(pathname==='/api/customer/sharp-cuts/reminder'&&typeof error?.code==='string'&&error.statusCode){sendJson(response,error.statusCode,{error:error.message,code:error.code});return;}
+        if((pathname==='/api/business-automation/sharp-cuts/email-operations'||pathname==='/api/business-automation/sharp-cuts/booking-operations')&&/^[a-z_]{1,100}$/.test(error?.code||'')&&error.statusCode===409){sendJson(response,409,{error:error.code==='owner_customer_test_not_configured'?'The owner test permission is missing or expired. Review existing receipts before preparing a fresh confirmed test.':error.code,code:error.code});return;}
         if(error?.code==="connected_preview_task_held"){sendJson(response,403,{error:"This action remains held in the connected Preview.",code:error.code});return;}
         logger.error("Nova Brain request failed", {
           name: error?.name || "Error",
