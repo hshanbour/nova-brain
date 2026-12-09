@@ -70,6 +70,14 @@ export function createShopEmailBooking({storage,ownerId,binding,conversation,wor
     }else result={text:p.state==='submitted'?'Fresha has not returned a verified result yet. I have not repeated the booking change; the shop needs to reconcile it.':'I could not verify that slot. Nothing has been booked. Please tell me another time to check.',proposalId:p.id,calendarChanged:false,needsReview:p.state==='submitted'};
    }else if(response.jobId){
     const j=await operations.result(response.jobId);if(['queued','running'].includes(j.status))return{waiting:true,writeSubmitted:false};
+    // A customer can ask to check a specific slot before confirming. Preserve
+    // that selected time instead of sending every slot and asking for it again.
+    const plan=response.plan;
+    if(j.result?.state==='availability_read'&&!g.appointmentId&&plan?.time&&j.result.times.includes(plan.time)){
+     const p=await workflow.prepare({testOnly:true,ownerCustomerTest:true,bookingAction:'create',date:plan.date,time:plan.time,service:plan.service,barber:plan.barber,requestId:'email-slot:'+hash(input.id)});
+     await patch(t,{response:{...response,proposalId:p.id},state:'waiting'});await patch(s,{proposalId:p.id});
+     return this.process(input);
+    }
     result={text:j.result?.state==='availability_read'?`${j.result.barber}: ${j.result.times.join(', ')||'no available times'} on ${j.result.date}. Which time suits you?`:'I could not verify availability. No appointment has been booked.',calendarChanged:false};
    }else result={text:response.message,calendarChanged:false};
    await patch(t,{state:'ready',result});return result;
