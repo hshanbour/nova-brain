@@ -8,13 +8,13 @@ Nova's signed-in email operations page initiated exactly one real campaign test 
 
 - Gmail: **Inbox / Promotions** at 13:04:15. Message-ID 31jLLn-9gwZDL3-3nx5wJ@sendersrv.com.
 - Yahoo: **Spam** at 13:04, with links disabled. Message-ID 31jLLn-qZWZKyy-1bGr3D@sendersrv.com. Never moved or marked Not spam.
-- Outlook: **not found** in all-folder search, including Junk, through 13:42. Sender delivery does not establish mailbox placement.
+- Outlook: **not found** in all-folder searches through 14:31 and direct Junk inspection around 14:10. Sender delivery does not establish mailbox placement.
 
 Both received messages pass SPF, aligned DKIM and DMARC and now contain real List-Unsubscribe and one-click List-Unsubscribe-Post headers. Sending IP 185.3.229.130. Authentication failure is not demonstrated; the exact filtering cause remains unknown.
 
-The actual received Gmail booking CTA opens a Sender CAPTCHA at the new branded tracking host. No challenge completed, no unsubscribe action taken, no booking made, no WhatsApp sent. Direct destinations passed earlier native-test checks but this does not prove the new tracked customer links.
+The actual received Gmail booking CTA and unsubscribe link both open a Sender CAPTCHA at the new branded tracking host. No challenge completed, no unsubscribe action taken, no booking made, no WhatsApp sent. Direct destinations passed earlier native-test checks but this does not prove the new tracked customer links. No customer opt-out or test-contact unsubscribe pass is claimed.
 
-Codex sent the technical follow-up in the existing Sender support thread at 13:19 from the shop mailbox. It requests the Outlook SMTP trace, Yahoo filtering/account/pool evidence and a supported remedy for the tracking CAPTCHA. No reply by 13:42. This was a support message, not Nova customer automation.
+Codex sent the technical follow-up in the existing Sender support thread at 13:19 from the shop mailbox. It requests the Outlook SMTP trace, Yahoo filtering/account/pool evidence and a supported remedy for the tracking CAPTCHA. A 14:04 follow-up adds the independently verified unsubscribe CAPTCHA and later Outlook search. No new support response at 14:17. These were support messages, not Nova customer automation.
 
 Launch remains blocked by Yahoo Spam, unresolved Outlook placement and incomplete received tracked-link/unsubscribe verification. Current Sender plan allowance does not guarantee deliverability. Reconcile final consent/suppressions and cost before proposing a customer batch; no first batch approved.
 

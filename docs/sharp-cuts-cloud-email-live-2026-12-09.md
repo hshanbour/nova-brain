@@ -1,0 +1,39 @@
+# Sharp Cuts cloud email acceptance — 9 December 2026
+
+This is an owner-only live test, not a general customer release. The local worker remained stopped. Codex composed the authorised test-customer messages and clicked customer review controls; Nova handled email intake, conversation, queueing, cloud Fresha execution and outgoing replies. Campaign J6P5lD stayed DRAFT, 1,240 recipients, zero submitted, unscheduled. No SMS or WhatsApp sends were authorised.
+
+## Verified live
+
+- Cloudflare authenticated owner-email route preserved forwarding to the existing shop mailbox. The cloud copy reached Nova without requiring another Google permission change.
+- Nova offered the live 10 December 14:00 slot with Hamood, Haircut without beard trim, 25 minutes, £20. Customer identity was the existing authorised owner customer record, not a walk-in or staff identity.
+- Exactly one new appointment was saved: Fresha appointment **1847888102**, provider reference **9875DB43**. Its journal persisted before Save. A slow initial read-back returned uncertainty rather than claiming success; Codex requested read-only reconciliation in Nova. Cloud read-back verified the exact appointment at 13:13:42 GMT. No second Save was made.
+- Nova's verified confirmation reached Yahoo at 13:23, in Spam. Initial button email reached Yahoo at 13:17, also in Spam. SPF, aligned DKIM and DMARC passed. The provider acceptance is not an Inbox-placement pass.
+- The received email's plain-text appointment link opened the public, appointment-scoped customer review without owner login. Yahoo disabled HTML links in Spam, so this is functional-route evidence, not proof of usable received buttons outside Spam.
+- Confirm attendance invoked cloud Fresha read-back and stored attendance in Nova at about 13:23. No new appointment was created. Fresha's own appointment status was not changed to attendance-confirmed.
+- A real reply to the appointment email asked for barber, duration and price. Cloud intake received it at 13:36:17.579; Nova's correct answer was accepted at 13:36:48.901 (31.3 seconds), then observed in Yahoo. It named Hamood, 25 minutes and £20 and left the appointment unchanged. Thread placement is ambiguous because Yahoo grouped a local draft with it; do not claim Inbox placement for that reply.
+
+## Repairs and runtime evidence
+
+- Notification-setting reads now wait for the exact customer fields to hydrate and focus their dedicated tab. Customer identity and email-only notification guards remain mandatory before any write.
+- Availability selection and exact-appointment reading use separate pages. A prepared read completed in 34.3 seconds; availability read completed in 13.7 seconds. The latest reschedule commit nevertheless took 231.2 seconds and timed out waiting for Fresha's Save control to disappear.
+- Reschedule proposal `fresha_proposal_a4e5ce9f11a3cacea19ecf8a634a5c5423731e1e` recorded a submission at 13:49:20.066. Subsequent read-back drawers remained empty. Never repeat that commit; reconcile its exact appointment ID.
+- CPU steal reached 83.4% during the failed read-back, with 1,134 MB available memory. This confirms CPU scheduling delay, but alone does not distinguish shared quota exhaustion from host contention. Fly documents both possibilities. No paid resource change was made.
+- Commit 0d4ab95 adds one bounded read-only calendar-card fallback after an empty deep-link timeout. Wrong customer, time, service or reference still fail closed; no Apply/Save is repeated.
+- A deployment exposed a separate persistent PID-lock defect: after a VM restart, a reused PID was mistaken for an existing executor. Commit dc862c5 records boot ID and process start ticks, conservatively upgrades prior-boot numeric locks, and prevents one process from releasing another process's lock. Fourteen targeted checks passed; these are regression evidence, not live booking acceptance.
+- Verified cancellation now queues restoration of only this test customer's notification preferences through the common workflow boundary, with a durable deduplication key. Rescheduling resets attendance confirmation and supersedes old reminder schedules.
+- The controlled idle restart at 14:21 exposed `kill EPERM` when the persisted PID had been reused under another UID. Commit 532193f treats that as possibly alive, then compares the current boot identity before deciding staleness; same-boot uncertain locks remain protected. Three targeted lock tests passed. The existing machine became healthy at 14:24:38 with the repaired code and its original profile. No resource increase, new machine, credential change or manual lock deletion.
+- Cancellation preparation then succeeded at 14:26:06. The commit stopped before submission at 14:26:48: the old walk-in guard rejected the customer cancellation dialog's checked `Send a cancellation notification` control. A read-only cloud inspection captured that exact control and `No fee will be charged`. Commit 2ea148b disables and verifies only that observed control before cancelling, preserves rejection of unknown controls/fees, and stores the final control snapshot on the private profile volume. Ten targeted browser checks passed; live cancellation read-back is still required.
+
+## Timed reminders and cleanup
+
+Initial schedules were 9 December 14:00 GMT (24 hours) and 10 December 11:00 GMT (3 hours). The cloud scheduler actually submitted the 24-hour reminder at 14:03:38.745, 3 minutes 39 seconds late, after verified Fresha read-back. Sender reference: `dBr4lY-.dJyPrg-qZWZKyy-qV8pMQPYExMD-2GOouU`. Yahoo receipt at 14:03 was directly observed in Spam after refreshing the mailbox. Correct date, 14:00 time, Hamood, duration and appointment reference; Yahoo disabled the HTML buttons. This is actual timed sending and receipt, but not punctual-to-the-second or Inbox acceptance. The 3-hour reminder is scheduled for 10 December 11:00; it has not sent and must stop if this test is cancelled.
+
+Cloud read-back at 14:11:41.698 and 14:15:39.598 positively verified that appointment 1847888102 remained at 14:00 and was not cancelled. Commit 6baf556 only releases the customer controls when every original appointment/customer field matches this read-back. The attempted reschedule journal stays immutable, old consent is discarded, and no failed Save is replayed. The customer page displayed the unchanged result. A fresh 14:30 preparation then failed before any submission at 14:17:38 (`provider_service_selection_needs_inspection`). Rescheduling remains a failed live check.
+
+The customer review's exact cancellation confirmation queued `fresha_op_05fd5565891626ccc7ced4456176add1b6114ff8` at 14:34:22.213. The hosted worker claimed at 14:34:33.525 and read cancellation back at **14:35:08.473**, the same appointment **1847888102**. About 46.3 seconds from customer submission to verified result, including 11.3 seconds queue wait. The final private Fresha dialog snapshot shows the cancellation notification unchecked and no fee. No repeated Save, new appointment or unrelated booking change.
+
+Nova automatically queued notification restoration `fresha_op_e13e2ff030bce95ae73b395e99608cd943552b95`. Read-back at **14:35:33.987** verified the original email/text/WhatsApp preferences all true, `restorePending:false`. The permanent customer phone was unchanged. The public customer review displayed "Cancellation verified in Fresha" and disabled changes. These are actual cloud results; rescheduling and 3-hour reminder sending remain unproven.
+
+At **14:35:51.553**, the hosted scheduler automatically changed the unsent 3-hour reminder to `stopped`, `active:false`, reason `appointment_cancelled`. The submitted 24-hour receipt was preserved; no repeat message or manual database rewrite was used. No other booking or historical queue was released.
+
+Campaign placement and technical support evidence are in `sharp-cuts-campaign-placement-2026-12-09.md`.
