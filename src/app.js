@@ -1,6 +1,7 @@
 import {createCustomerEmailReplies} from './email/customer-email-replies.js';
 import {createShopEmailBooking} from './email/shop-email-booking.js';
 import {createCloudShopInbox} from './email/cloud-shop-inbox.js';
+import {createOwnerCampaignCheck} from './email/owner-campaign-check.js';
 import {createShopEmailOperations} from './email/shop-email-operations.js';
 import {createScheduledReminders} from './booking/scheduled-reminders.js';
 import {createCustomerReminders} from './booking/customer-reminders.js';
@@ -240,6 +241,7 @@ export function createApp({
   const shopEmailBooking=createShopEmailBooking({storage,ownerId:OWNER_ID,binding:ownerCustomerTest,conversation:bookingConversation,workflow:bookingWorkflow,operations:freshaOperations,scheduledReminders});
   const shopEmailOperations=createShopEmailOperations({storage,ownerId:OWNER_ID,gmail:environment.NOVA_SHARP_CUTS_EMAIL_INGRESS_KEY?cloudShopInbox:shopGmail,sender:sharpCutsSender,modelProvider,operations:freshaOperations,booking:shopEmailBooking});
   const sharpCutsCustomerReader=config.sharpCutsCustomerDatabase.configured?createSharpCutsCustomerReader({config:config.sharpCutsCustomerDatabase}):null;
+  const ownerPlacementChecks=createOwnerCampaignCheck({storage,ownerId:OWNER_ID,sender:sharpCutsSender,connected:continuity.connected===true});
   const sharpCutsAutomation=createSharpCutsAutomationService({storage,ownerId:OWNER_ID,senderConfig:config.sharpCutsEmail,senderClient:sharpCutsSender,instagramOAuth,customerReader:sharpCutsCustomerReader,whatsappStatusProvider:()=>sharpCutsWhatsAppService.status()});
   registerBusinessPreparationTools(toolRegistry,{storage,ownerId:OWNER_ID,customerReader:sharpCutsCustomerReader,senderClient:sharpCutsSender,senderConfig:config.sharpCutsEmail,whatsapp:sharpCutsWhatsAppService,connected:continuity.connected===true});
   registerSocialTools(toolRegistry,{service:socialService,mediaAutomation});
@@ -517,6 +519,7 @@ export function createApp({
     shopGmail,
     shopEmailOperations,
     cloudShopInbox,
+    ownerPlacementChecks,
     scheduledReminders,
     phoneService,
     whatsappService,

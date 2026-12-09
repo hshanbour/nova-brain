@@ -261,6 +261,7 @@ export function createApi({
   shopGmail,
   shopEmailOperations,
   cloudShopInbox,
+  ownerPlacementChecks,
   scheduledReminders,
   phoneService,
   whatsappService,
@@ -400,8 +401,8 @@ export function createApi({
         if(pathname==='/api/business-automation/sharp-cuts/email-operations'){
           if(!connectedPreview||!authorizeConsole||!shopEmailOperations){sendJson(response,403,{error:'Authenticated original Preview required.'});return;}
           await ready();response.setHeader('Cache-Control','no-store');
-          if(request.method==='GET'){sendJson(response,200,{...await shopEmailOperations.status(),schedules:await scheduledReminders?.status(),worker:await freshaOperations.status()});return;}
-          if(request.method==='POST'&&request.headers.origin&&sameOriginRequest(request)){const input=await readJsonBody(request,4096);if(!['activate','pause','check','prepareSchedule','activateSchedule'].includes(input.action)){sendJson(response,400,{error:'Unknown email operation.'});return;}sendJson(response,200,input.action==='prepareSchedule'?await scheduledReminders.prepare():input.action==='activateSchedule'?await scheduledReminders.activate(input):input.action==='check'?await shopEmailOperations.tick():await shopEmailOperations[input.action]());return;}
+          if(request.method==='GET'){sendJson(response,200,{...await shopEmailOperations.status(),schedules:await scheduledReminders?.status(),placements:await ownerPlacementChecks?.status(),worker:await freshaOperations.status()});return;}
+          if(request.method==='POST'&&request.headers.origin&&sameOriginRequest(request)){const input=await readJsonBody(request,4096);if(input.action==='sendPlacementTest'&&ownerPlacementChecks){sendJson(response,200,await ownerPlacementChecks.send(input));return;}if(!['activate','pause','check','prepareSchedule','activateSchedule'].includes(input.action)){sendJson(response,400,{error:'Unknown email operation.'});return;}sendJson(response,200,input.action==='prepareSchedule'?await scheduledReminders.prepare():input.action==='activateSchedule'?await scheduledReminders.activate(input):input.action==='check'?await shopEmailOperations.tick():await shopEmailOperations[input.action]());return;}
           sendJson(response,403,{error:'Same-origin owner request required.'});return;
         }
         if(pathname==='/api/business-automation/sharp-cuts/booking-operations'){

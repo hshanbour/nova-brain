@@ -1,4 +1,5 @@
 import {createHash} from "node:crypto";
+import {createOwnerCampaignTransport} from './owner-campaign-transport.js';
 import {SENDER_FREE_BRANDING,SENDER_FREE_BRANDING_CURRENT} from "./sender-free-branding.js";
 import {mailboxProviderCounts} from './sharp-cuts-launch-evidence.js';
 
@@ -72,8 +73,8 @@ export function createSenderMarketingClient({config,fetchImpl=globalThis.fetch,t
   if(typeof fetchImpl!=="function")throw new TypeError("fetchImpl is required.");
   const request=async(path,{method="GET",body,signal,idempotencyKey,diagnostic=false}={})=>{
     const allowed = method==="GET"
-      ? /^\/(?:groups(?:\?limit=1)?|subscribers\?page=[1-9][0-9]{0,2}(?:&limit=100)?|campaigns(?:\/[A-Za-z0-9_-]{2,80}(?:\/(?:emails-sent|errors))?)?)$/.test(path)
-      : method==="POST" && /^\/(?:groups|subscribers(?:\/groups\/[A-Za-z0-9_-]{2,80})?|campaigns|message\/send)$/.test(path);
+      ? /^\/(?:groups(?:\?limit=1|\/bo0ppz\/subscribers)?|subscribers\?page=[1-9][0-9]{0,2}(?:&limit=100)?|campaigns(?:\/[A-Za-z0-9_-]{2,80}(?:\/(?:emails-sent|errors))?)?)$/.test(path)
+      : method==="POST" && /^\/(?:groups|subscribers(?:\/groups\/[A-Za-z0-9_-]{2,80})?|campaigns(?:\/31jLLn\/send)?|message\/send)$/.test(path);
     if(!allowed)throw new Error("Sender.net endpoint is not allowlisted.");
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeoutMs);
     const combined=signal?AbortSignal.any([signal,controller.signal]):controller.signal;
@@ -122,6 +123,7 @@ export function createSenderMarketingClient({config,fetchImpl=globalThis.fetch,t
     throw Error("Sender inventory could not be completely reconciled.");
   };
   return Object.freeze({
+    ...createOwnerCampaignTransport(request),
     async inspectTestTransport(){
       try{return {checkedAt:new Date().toISOString(),endpoint:'GET /v2/groups?limit=1',...await request('/groups?limit=1',{diagnostic:true}),writes:0};}
       catch(error){return {checkedAt:new Date().toISOString(),endpoint:'GET /v2/groups?limit=1',...error.transport,providerResponse:error.providerResponse||null,code:error.code,writes:0};}
