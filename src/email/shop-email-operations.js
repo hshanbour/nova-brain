@@ -17,7 +17,9 @@ export function createShopEmailOperations({storage,ownerId,gmail,sender,modelPro
  async function eligible(c){const found=await gmail.search({query:`{${OWNER_EMAIL_TEST_RECIPIENTS.map(e=>'from:'+e).join(' ')}} after:${Math.floor(Date.parse(c.metadata.startedAt)/1000)}`,maxResults:10},{projectId:SHOP_PROJECT}),accepted=[];
   for(const candidate of found.messages){const m=await gmail.readCustomerReply({messageId:candidate.id});let from;try{from=normalizeSingleMailbox(m.from).toLowerCase();}catch{continue;}
    const a=m.authentication;if(!OWNER_EMAIL_TEST_RECIPIENTS.includes(from)||m.automated||!Number.isFinite(Date.parse(m.receivedAt))||Date.parse(m.receivedAt)<Date.parse(c.metadata.startedAt)||!(a?.google||a?.receiver==='cloudflare')||!a.dmarcPass||!a.dkimPass||a.fromDomain?.toLowerCase()!==from.split('@')[1])continue;
-   const body=String(m.body||'').split(/\n(?:On .+wrote:|>)/)[0].trim().slice(0,2000);accepted.push({...m,from,body});
+   // Yahoo indents its reply separator. Quoted offers are context, not part of
+   // the customer's new instruction (and must never themselves authorise Save).
+   const body=String(m.body||'').split(/(?:^|\r?\n)[ \t]*(?:On [^\r\n]+wrote:[ \t]*(?:\r?\n|$)|>)/i)[0].trim().slice(0,2000);accepted.push({...m,from,body});
   }return accepted.sort((a,b)=>Date.parse(a.receivedAt)-Date.parse(b.receivedAt)||a.id.localeCompare(b.id));
  }
  async function run(row,m,c){
