@@ -69,7 +69,13 @@ export function createFreshaBookingBrowser({context,root,verifyBusiness,clock=Da
    if(cancelled){await d.getByText('Cancelled',{exact:true}).first().waitFor();if(expected.customer){await d.getByRole('button',{name:expected.customer.email,exact:true}).waitFor();}else await d.getByText('Walk in',{exact:true}).waitFor();}
    else await validateForm(p,expected);
    return{p,detailUrl:p.url()};
-  }catch(e){try{const u=origin(p);if(u.searchParams.get('focusedBookingId')===expected.appointmentId){const n=network.get(p);await writeFile(join(root,'booking-detail-failure.json'),JSON.stringify({stage,appointmentId:expected.appointmentId,expectedTime:expected.time,path:u.pathname,dialogs:await p.getByRole('dialog').count(),networkErrors:n?.errors||[],pending:[...(n?.pending.values()||[])].map(x=>({host:x.host,type:x.type,ageMs:clock()-x.at})),error:String(e.message).slice(0,600)}),{mode:0o600});await writeFile(join(root,'booking-detail-failure-controls.txt'),await p.getByRole('dialog').first().ariaSnapshot({timeout:2000}),{mode:0o600});}}catch{}await p.close();throw e;}
+  }catch(e){try{const u=origin(p);if(u.searchParams.get('focusedBookingId')===expected.appointmentId){const n=network.get(p);await writeFile(join(root,'booking-detail-failure.json'),JSON.stringify({stage,appointmentId:expected.appointmentId,expectedTime:expected.time,path:u.pathname,dialogs:await p.getByRole('dialog').count(),networkErrors:n?.errors||[],pending:[...(n?.pending.values()||[])].map(x=>({host:x.host,type:x.type,ageMs:clock()-x.at})),error:String(e.message).slice(0,600)}),{mode:0o600});await writeFile(join(root,'booking-detail-failure-controls.txt'),await p.getByRole('dialog').first().ariaSnapshot({timeout:2000}),{mode:0o600});}}catch{}await p.close();
+   // Fresha can leave a deep-linked drawer empty while the calendar still
+   // works. One read-only fallback opens the exact journalled calendar card.
+   // Never fall back on a mismatch, cancellation, or a retained edit form;
+   // never search by name/time or repeat Apply/Save.
+   if(e.name==='TimeoutError'&&detailUrl&&!cancelled&&!existingPage){stage=mark('detail_calendar_recovery');return details(expected);}
+   throw e;}
  }
  async function identify(j){
   if(j.appointmentId)return j;
