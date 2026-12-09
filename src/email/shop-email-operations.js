@@ -58,6 +58,14 @@ export function createShopEmailOperations({storage,ownerId,gmail,sender,modelPro
     for(const row of all.filter(r=>r.metadata.state==='submitting')){await patch(row,{state:'outcome_unconfirmed',receipt:{accepted:false,code:'send_interrupted_reconciliation_required',automaticRetry:false}});await alert('send_interrupted_reconciliation_required');}
     const waiting=all.filter(r=>['waiting','processing'].includes(r.metadata.state)&&r.metadata.input).sort((a,b)=>Date.parse(a.metadata.receivedAt)-Date.parse(b.metadata.receivedAt));
     if(waiting.length)return await run(waiting[0],waiting[0].metadata.input,c);
+    // An honest pending-result notice is not the end of the workflow. Report a
+    // subsequently verified calendar receipt once, with a separate send claim.
+    if(booking?.recover)for(const prior of all.filter(r=>r.metadata.state==='submitted'&&r.metadata.bookingResult?.needsReview&&r.metadata.input)){
+     const id=prior.id+'_verified';if(await get(id))continue;
+     const recovered=await booking.recover(prior.metadata.input);if(!recovered?.calendarChanged||!recovered.receipt)continue;
+     let followup;try{followup=await storage.createAutonomyTask({id,ownerId,projectId:SHOP_PROJECT,title:'Verified booking recovery update',objective:'Report the existing reconciled appointment once; never repeat Save.',taskType:'shop_email_reply',maxSteps:1,maxRetries:0,metadata:metadata({...prior.metadata,state:'processing',receipt:null,answer:null,bookingResult:null,recoveryOf:prior.id,startedAt:new Date(clock()).toISOString()})});}catch(e){if(await get(id))continue;throw e;}
+     return await run(followup,followup.metadata.input,c);
+    }
     if(all.filter(r=>r.id!==CONTROL&&Date.parse(r.metadata.startedAt)>=Date.parse(c.metadata.startedAt)&&r.metadata.state!=='merged').length>=20)throw error('owner_email_test_limit_reached');
     const fresh=[];for(const m of await eligible(c)){if(!await get('owner_shop_reply_'+hash(ownerId+':'+m.id)))fresh.push(m);}
     if(!fresh.length){await patch(c,{lastError:null});return{worked:false};}

@@ -21,7 +21,11 @@ export function createShopEmailBooking({storage,ownerId,binding,conversation,wor
    const a=input.authentication;
    if(!(a?.google||a?.receiver==='cloudflare')||!a.dmarcPass||!a.dkimPass||a.fromDomain?.toLowerCase()!==input.from.split('@')[1]||input.automated||!Number.isFinite(Date.parse(input.receivedAt))||Date.parse(input.receivedAt)<Date.parse(g.createdAt))throw fail('verified_customer_email_required');
    const id='shop_booking_turn_'+hash(g.testRunId+':'+input.id);let t=await get(id),s=await state(g);
-   if(t?.metadata.result)return t.metadata.result;
+   if(t?.metadata.result){
+    if(!t.metadata.result.needsReview)return t.metadata.result;
+    const checked=await workflow.review(t.metadata.result.proposalId);
+    if(checked.state!=='verified'||!checked.receipt)return t.metadata.result;
+   }
    if(!t)t=await storage.createAutonomyTask({id,ownerId,projectId:'sharp-cuts-web',title:'Owner email booking turn',objective:'Durable intent before write; provider receipt before success.',taskType:'shop_booking_turn',maxSteps:1,maxRetries:0,metadata:{receivedAt:input.receivedAt,state:'interpreting'}});
    let response=t.metadata.response;
    if(t.metadata.confirmationAttempt&&!response){
@@ -56,7 +60,7 @@ export function createShopEmailBooking({storage,ownerId,binding,conversation,wor
    if(response.proposalId){
     const p=await workflow.review(response.proposalId);
     if(pending(p))return{waiting:true,proposalId:p.id,writeSubmitted:t.metadata.writeSubmitted===true};
-    if(p.action==='create'&&p.job?.result?.state==='blocked'&&t.metadata.notificationJobId&&!g.appointmentId&&!t.metadata.restorationJobId&&operations.notifications){const n=await operations.notifications(await binding.notificationScope('restore'));t=await patch(t,{restorationJobId:n.id});}
+    if(p.action==='create'&&p.state!=='submitted'&&p.state!=='verified'&&p.job?.result?.state==='blocked'&&t.metadata.notificationJobId&&!g.appointmentId&&!t.metadata.restorationJobId&&operations.notifications){const n=await operations.notifications(await binding.notificationScope('restore'));t=await patch(t,{restorationJobId:n.id});}
     if(p.receipt&&p.state==='verified'){
      const r=p.receipt;if(r.customerRef!==g.customer.id||r.customer?.email!==g.customer.email)throw fail('email_booking_customer_mismatch');
      if(g.appointmentId&&r.appointmentId!==g.appointmentId)throw fail('email_booking_appointment_mismatch');
@@ -81,6 +85,20 @@ export function createShopEmailBooking({storage,ownerId,binding,conversation,wor
     result={text:j.result?.state==='availability_read'?`${j.result.barber}: ${j.result.times.join(', ')||'no available times'} on ${j.result.date}. Which time suits you?`:'I could not verify availability. No appointment has been booked.',calendarChanged:false};
    }else result={text:response.message,calendarChanged:false};
    await patch(t,{state:'ready',result});return result;
+  },
+  async recover(input){
+   const g=await grant(input.from);if(!g)return null;
+   let t=await get('shop_booking_turn_'+hash(g.testRunId+':'+input.id));
+   if(!t?.metadata.result?.needsReview)return t?.metadata.result?.calendarChanged?t.metadata.result:null;
+   const p=await workflow.review(t.metadata.result.proposalId);
+   if(p.state==='verified'&&p.receipt)return this.process(input);
+   // One read-only recovery attempt, never another commit. Persist a claim
+   // before enqueueing so an interrupted recovery cannot launch a retry loop.
+   if(p.state==='submitted'&&!pending(p)&&!t.metadata.recoveryClaimedAt){
+    t=await patch(t,{recoveryClaimedAt:new Date(clock()).toISOString()});
+    const r=await workflow.reconcile(p.id);await patch(t,{recoveryJobId:r.jobId});
+   }
+   return null;
   },
   async sent({from,result,at}){const g=await grant(from);if(!g||!result.offer)return;const s=await state(g);if(s.metadata.proposalId!==result.offer.proposalId)return;await patch(s,{offer:{...result.offer,sentAt:at}});},
  };

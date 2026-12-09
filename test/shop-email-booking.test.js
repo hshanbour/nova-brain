@@ -38,3 +38,15 @@ test('receiver SPF comments do not reject verified mail or smuggle authenticatio
  assert.equal(authResult(field('mx.cloudflare.net; dkim=pass; dmarc=fail (nested (note); dmarc=pass header.from=yahoo.com)'),from),null);
  assert.equal(authResult(field('mx.cloudflare.net; dkim=pass; dmarc=pass header.from=yahoo.com; spf=pass (unterminated'),from),null);
 });
+
+test('uncertain Save gets one read-only reconciliation and recovers the original receipt',async()=>{
+ const f=await fixture(),o=await offer(f,'Haircut with Hamood 10 Dec 2 pm'),m=f.mail('Confirm',o.subject);
+ await f.service.process(m);await f.finish();await f.service.process(m);
+ const j=await f.operations.next(cloud);assert.equal(j.operation,'booking_commit');
+ await f.operations.complete({...j,workerId:cloud.workerId,result:{state:'blocked',reason:'provider_detail_loaded_needs_inspection'}});
+ assert.equal((await f.service.process(m)).needsReview,true);
+ assert.equal(await f.service.recover(m),null);assert.equal(await f.service.recover(m),null);
+ assert.equal((await f.finish()).operation,'booking_reconcile');
+ const result=await f.service.recover(m);assert.equal(result.appointmentId,'99112233');assert.equal(result.calendarChanged,true);
+ assert.equal((await f.operations.next(cloud)).worked,false);assert.equal((await f.scheduledReminders.status()).records.length,2);
+});
