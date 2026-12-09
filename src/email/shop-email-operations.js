@@ -61,7 +61,7 @@ export function createShopEmailOperations({storage,ownerId,gmail,sender,modelPro
     // An honest pending-result notice is not the end of the workflow. Report a
     // subsequently verified calendar receipt once, with a separate send claim.
     if(booking?.recover)for(const prior of all.filter(r=>r.metadata.state==='submitted'&&r.metadata.bookingResult?.needsReview&&r.metadata.input)){
-     const id=prior.id+'_verified';if(await get(id))continue;
+     const id='owner_shop_reply_'+hash(ownerId+':'+prior.id+':verified');if(await get(id))continue;
      const recovered=await booking.recover(prior.metadata.input);if(!recovered?.calendarChanged||!recovered.receipt)continue;
      let followup;try{followup=await storage.createAutonomyTask({id,ownerId,projectId:SHOP_PROJECT,title:'Verified booking recovery update',objective:'Report the existing reconciled appointment once; never repeat Save.',taskType:'shop_email_reply',maxSteps:1,maxRetries:0,metadata:metadata({...prior.metadata,state:'processing',receipt:null,answer:null,bookingResult:null,recoveryOf:prior.id,startedAt:new Date(clock()).toISOString()})});}catch(e){if(await get(id))continue;throw e;}
      return await run(followup,followup.metadata.input,c);
