@@ -13,7 +13,7 @@ export async function verifyEmailOnlyNotifications(context,customer,clock=Date.n
   const path=`/clients/list/${customer.id}/edit`;
   await p.goto(ORIGIN+path,{waitUntil:'domcontentloaded'});
   const u=new URL(p.url());if(u.origin!==ORIGIN||u.pathname!==path)throw Error('notification_customer_origin_mismatch');
-  const d=p.getByRole('dialog',{name:'Edit client',exact:true});await d.waitFor();
+  const d=p.getByRole('dialog',{name:'Edit client',exact:true}).filter({visible:true}).last();await d.waitFor();
   const email=await d.getByRole('textbox',{name:'Email',exact:true}).inputValue();
   const phone=(await d.getByRole('textbox',{name:'Phone',exact:true}).inputValue()).replace(/\D/g,'');
   await d.getByRole('button',{name:'Country code, United Kingdom +44',exact:true}).first().waitFor();
