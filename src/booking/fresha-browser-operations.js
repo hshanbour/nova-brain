@@ -2,6 +2,7 @@ import {verifyFreshaAvailabilityDate} from './fresha-date-control.js';
 import {writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {createFreshaBookingBrowser} from './fresha-booking-browser.js';
+import {ownerNotifications} from './fresha-owner-notifications.js';
 const LOCATION='139805',origin='https://partners.fresha.com';
 export function readFreshaSelector(snapshot,{team=false}={}){
  const blocks=[];let current;
@@ -14,6 +15,7 @@ export function createFreshaBrowserOperations({context,root,verifyBusiness,telem
  return{async run(operation,request){let p,stage='business';const timing=operation.startsWith('booking_')?null:telemetry?.begin(operation),mark=name=>{timing?.mark(name);return name;};try{
  if(['booking_prepare','booking_commit','booking_reconcile'].includes(operation))return await bookings.run(operation,request);
  if(!await verifyBusiness())return{state:'blocked',reason:verifyBusiness.failureReason||'fresha_reauthentication_required'};
+ if(operation==='owner_notifications')return await ownerNotifications(context,root,request);
  const date=operation==='availability'?request.date:new Date().toISOString().slice(0,10);
  if(!/^20\d{2}-\d{2}-\d{2}$/.test(date))throw Error('invalid_date');
  stage=mark('calendar');p=await context.newPage();p.setDefaultTimeout(12000);p.setDefaultNavigationTimeout(30000);await p.goto(origin+'/calendar?date='+date+'&view=day&location_id='+LOCATION+'&calendar_selected_resources=e-working',{waitUntil:'domcontentloaded'});
