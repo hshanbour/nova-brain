@@ -27,6 +27,7 @@ export function createShopEmailBooking({storage,ownerId,binding,conversation,wor
    if(t.metadata.confirmationAttempt&&!response){
     // Reuse the SAME idempotent proposal/commit after a crash, never a new Save.
     const attempt=t.metadata.confirmationAttempt;
+    if(t.metadata.notificationJobId){const n=await operations.result(t.metadata.notificationJobId);if(['queued','running'].includes(n.status))return{waiting:true,writeSubmitted:false};if(n.result?.state!=='notifications_verified'||n.result.textEnabled||n.result.whatsappEnabled||!n.result.emailEnabled)throw fail('owner_notification_suppression_not_verified');}
     const p=await workflow.confirm({proposalId:attempt.proposalId,confirmation:attempt.confirmation,approval:'ONE_OWNER_CUSTOMER_TEST'});
     response={proposalId:p.id};t=await patch(t,{response,writeSubmitted:true,state:'waiting'});
    }
@@ -39,6 +40,7 @@ export function createShopEmailBooking({storage,ownerId,binding,conversation,wor
      if(single&&offer&&p?.state==='awaiting_confirmation'&&offer.proposalId===p.id&&offer.token===token&&offer.token===offerToken(p)&&Date.parse(p.expiresAt)>clock()&&Date.parse(input.receivedAt)>=Date.parse(offer.sentAt)){
       const c=await workflow.confirmation(p.id);
       t=await patch(t,{confirmationAttempt:{proposalId:p.id,confirmation:c.confirmation,receivedAt:input.receivedAt},state:'confirming'});
+      if(p.action==='create'&&operations.notifications){const n=await operations.notifications(await binding.notificationScope('suppress'));await patch(t,{notificationJobId:n.id});return{waiting:true,writeSubmitted:false};}
       const submitted=await workflow.confirm({proposalId:p.id,confirmation:c.confirmation,approval:'ONE_OWNER_CUSTOMER_TEST'});
       response={proposalId:p.id};t=await patch(t,{writeSubmitted:true});s=await patch(s,{offer:null});
      }else response={message:'I haven’t changed the calendar. Please reply Confirm to the latest appointment offer email, or tell me the details you want to change.'};
@@ -54,12 +56,14 @@ export function createShopEmailBooking({storage,ownerId,binding,conversation,wor
    if(response.proposalId){
     const p=await workflow.review(response.proposalId);
     if(pending(p))return{waiting:true,proposalId:p.id,writeSubmitted:t.metadata.writeSubmitted===true};
+    if(p.action==='create'&&p.job?.result?.state==='blocked'&&t.metadata.notificationJobId&&!g.appointmentId&&!t.metadata.restorationJobId&&operations.notifications){const n=await operations.notifications(await binding.notificationScope('restore'));t=await patch(t,{restorationJobId:n.id});}
     if(p.receipt&&p.state==='verified'){
      const r=p.receipt;if(r.customerRef!==g.customer.id||r.customer?.email!==g.customer.email)throw fail('email_booking_customer_mismatch');
      if(g.appointmentId&&r.appointmentId!==g.appointmentId)throw fail('email_booking_appointment_mismatch');
      // Schedule approval is the finite owner-only acceptance scope, not general
      // reminder activation. The scheduler reads back Fresha again before send.
      const schedules=await scheduledReminders.activate({confirmation:'SCHEDULE_EXACT_OWNER_TEST_ONLY'});
+     if(r.cancelled&&operations.notifications&&!t.metadata.restorationJobId){const n=await operations.notifications(await binding.notificationScope('restore'));t=await patch(t,{restorationJobId:n.id});}
      result={text:`${r.cancelled?'Your cancellation is confirmed':p.action==='reschedule'?'Your appointment has been moved':'Your appointment is confirmed'}: ${r.service.trim()} with ${r.barber} on ${r.date} at ${r.time}. Reference: ${r.appointmentId}.`,proposalId:p.id,appointmentId:r.appointmentId,calendarChanged:true,receipt:r,schedules:schedules.records};
     }else if(p.state==='awaiting_confirmation'&&Date.parse(p.expiresAt)>clock()){
      const token=offerToken(p);result={text:customerOffer(p)+' Reply Confirm to this email to approve these exact details, or tell me what you want to change. No booking change has been made.',subject:`Sharp Cuts appointment offer [SC-${token}]`,offer:{proposalId:p.id,token,expiresAt:p.expiresAt},proposalId:p.id,calendarChanged:false};
