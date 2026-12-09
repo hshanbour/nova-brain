@@ -1,6 +1,7 @@
 import {createFreshaTelemetry} from './fresha-telemetry.js';
 import {createFreshaBrowserOperations} from './fresha-browser-operations.js';
-import {stat, mkdir, realpath, writeFile, rename, open, readFile, rm} from 'node:fs/promises';
+import {acquireExecutorLock} from './fresha-executor-lock.js';
+import {stat, mkdir, realpath, writeFile, rename} from 'node:fs/promises';
 import {resolve, relative, isAbsolute, join} from 'node:path';
 
 export const FRESHA_CALENDAR = 'https://partners.fresha.com/calendar';
@@ -33,18 +34,8 @@ export async function startFreshaBrowserSession({root,repositoryRoot,chromium,ch
   const canonical=await realpath(dir);
   if(resolve(canonical).toLowerCase()!==dir.toLowerCase())throw Error('Profile root must not be a symlink.');
   const lockPath=join(dir,'executor.lock');
-  let lock;
-  try{lock=await open(lockPath,'wx',0o600);}catch(error){
-    if(error.code!=='EEXIST')throw error;
-    const pid=Number(await readFile(lockPath,'utf8'));
-    try{process.kill(pid,0);throw Object.assign(Error('Dedicated browser is already running.'),{code:'executor_already_running'});}catch(probe){
-      if(probe.code!=='ESRCH')throw probe;
-    }
-    await rm(lockPath);lock=await open(lockPath,'wx',0o600);
-  }
-  await lock.writeFile(String(process.pid));await lock.close();
+  const release=await acquireExecutorLock(lockPath);
   let context;
-  const release=async()=>{if(Number(await readFile(lockPath,'utf8').catch(()=>0))===process.pid)await rm(lockPath,{force:true});};
   try {
     await mkdir(join(dir,'profile'),{recursive:true,mode:0o700});
     context=await chromium.launchPersistentContext(join(dir,'profile'),{
