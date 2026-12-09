@@ -122,7 +122,11 @@ export function createFreshaBookingBrowser({context,root,verifyBusiness,clock=Da
   assertSameBooking(original,prior.receipt);
   const held=operation==='booking_commit'?preparedPages.get(q.proposalId):null;
   if(held){preparedPages.delete(q.proposalId);clearTimeout(held.timer);p=held.p;if(held.fingerprint!==fingerprint||held.expires<=clock())throw Error('prepared_page_binding_expired');}
-  if(q.action==='reschedule'){if(p){const check=await open(q.details.date);try{await available(check,q.details);}finally{await check.close();}}else{p=await open(q.details.date);await available(p,q.details);}}
+  // The availability picker owns an unsaved appointment form. Do not navigate
+  // that page into the existing appointment: Fresha can leave its drawer
+  // requests pending. Read availability in a disposable page, then load the
+  // journal-bound appointment separately. No Save is involved in this check.
+  if(q.action==='reschedule'){const check=await open(q.details.date);try{await available(check,q.details);}finally{await check.close();}}
   stage=mark('original_readback');let loaded;
   if(held){await p.bringToFront();const u=origin(p);if(u.searchParams.get('focusedBookingId')!==original.appointmentId||!u.pathname.includes('/view-appointment/'))throw Error('appointment_url_binding_invalid');await validateForm(p,original);loaded={p,detailUrl:p.url()};}
   else{loaded=await details(original,{detailUrl:prior.detailUrl,existingPage:p});p=loaded.p;}
