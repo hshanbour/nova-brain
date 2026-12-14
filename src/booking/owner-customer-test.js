@@ -5,6 +5,7 @@ const ID='sharp_cuts_owner_customer_test_20261204',SCOPE='owner_customer_test_v1
 // A different WhatsApp number is never inferred to own a Fresha record.
 export function createOwnerCustomerTest({storage,ownerId,clock=Date.now}) {
  const get=()=>storage.getAutonomyTask(ID,ownerId);
+ const getProposal=id=>typeof id==='string'?storage.getAutonomyTask(id,ownerId):null;
  function validate(row,{allowExpired=false}={}){if(row?.ownerId!==ownerId||row.projectId!=='sharp-cuts-web'||row.metadata?.scope!==SCOPE||!Number.isFinite(Date.parse(row.metadata.expiresAt))||(!allowExpired&&Date.parse(row.metadata.expiresAt)<=clock()))throw fail('owner_customer_test_not_configured');return row.metadata;}
  return {
   async configure(input){
@@ -19,10 +20,22 @@ export function createOwnerCustomerTest({storage,ownerId,clock=Date.now}) {
   async notificationScope(action){const m=validate(await get(),{allowExpired:action!=='suppress'});if(!['inspect','suppress','restore'].includes(action)||!m.notificationsApproved)throw fail('notification_scope_denied');return{customer:m.customer,testRunId:m.testRunId||'legacy',action,expiresAt:m.expiresAt,approved:true};},
   async customer(){const m=validate(await get());if(m.whatsappClosedAt)throw fail('owner_customer_test_closed');return{...m.customer,testRunId:m.testRunId||null,notificationsApproved:m.notificationsApproved,notificationPolicy:"email_only_no_sms"};},
   async assertActive(customer){const m=validate(await get());if(m.whatsappClosedAt||customer.id!==m.customer.id||(customer.testRunId||null)!==(m.testRunId||null))throw fail('customer_test_offer_superseded');},
-  async fresh({confirmation,notificationsRestored}){
+  async fresh({confirmation,notificationsRestored,notificationJobId}){
    if(confirmation!=='FRESH_OWNER_CUSTOMER_TEST'||notificationsRestored!==true)throw fail('restored_preferences_confirmation_required');
-   const row=await get(),m=validate(row,{allowExpired:true});if(!m.whatsappClosedAt&&Date.parse(m.expiresAt)>clock())throw fail('close_previous_test_first');if(m.rootProposalId||m.appointmentId)throw fail('existing_test_requires_calendar_reconciliation');
-   const id='owner_customer_test_archive_'+(m.testRunId||'legacy');if(!await storage.getAutonomyTask(id,ownerId))await storage.createAutonomyTask({id,ownerId,projectId:'sharp-cuts-web',title:'Abandoned owner customer test',objective:'Preserved history; all old offers invalid.',taskType:'customer_test_archive',maxSteps:1,maxRetries:0,metadata:m});
+   const row=await get(),m=validate(row,{allowExpired:true});
+   if(m.rootProposalId||m.appointmentId){
+    // A past cancellation is evidence, not a caller-supplied reset flag. Follow
+    // the exact proposal and executor receipts before retiring this grant.
+    const p=m.currentProposalId?await getProposal(m.currentProposalId):null,pm=p?.metadata,r=pm?.receipt;
+    const scoped=t=>t?.ownerId===ownerId&&t.projectId==='sharp-cuts-web';
+    if(!scoped(p)||pm.connectedExecution!=='sharp_cuts_booking_proposals_v1'||pm.state!=='verified'||pm.action!=='cancel'||pm.rootId!==m.rootProposalId||r?.state!=='booking_verified'||r.cancelled!==true||r.appointmentId!==m.appointmentId||r.customerRef!==m.customer.id||bookingHash(r.customer?.testRunId||null)!==bookingHash(m.testRunId||null))throw fail('existing_test_requires_calendar_reconciliation');
+    const cancel=await getProposal(pm.jobId),restore=await getProposal(pm.restorationJobId),inspection=await getProposal(notificationJobId);
+    const operation=t=>scoped(t)&&t.status==='completed'&&t.metadata?.connectedExecution==='sharp_cuts_fresha_operations_v1';
+    if(!operation(cancel)||cancel.metadata.result?.cancelled!==true||cancel.metadata.result?.appointmentId!==m.appointmentId||cancel.metadata.request?.proposalId!==p.id)throw fail('existing_test_requires_calendar_reconciliation');
+    const restored=t=>operation(t)&&t.metadata.operation==='owner_notifications'&&t.metadata.request?.customer?.id===m.customer.id&&(t.metadata.request?.testRunId||'legacy')===(m.testRunId||'legacy')&&t.metadata.result?.state==='notifications_verified'&&t.metadata.result.customerId===m.customer.id&&t.metadata.result.emailEnabled===true&&t.metadata.result.textEnabled===true&&t.metadata.result.whatsappEnabled===true&&t.metadata.result.restorePending===false;
+    if(!restored(restore)||restore.metadata.request.action!=='restore'||!restored(inspection)||!['inspect','restore'].includes(inspection.metadata.request.action)||!Number.isFinite(Date.parse(inspection.metadata.result.observedAt))||clock()-Date.parse(inspection.metadata.result.observedAt)>300000||Date.parse(inspection.metadata.result.observedAt)>clock())throw fail('fresh_notification_readback_required');
+   }else if(!m.whatsappClosedAt&&Date.parse(m.expiresAt)>clock())throw fail('close_previous_test_first');
+   const id='owner_customer_test_archive_'+(m.testRunId||'legacy');if(!await storage.getAutonomyTask(id,ownerId))await storage.createAutonomyTask({id,ownerId,projectId:'sharp-cuts-web',title:'Previous owner customer test',objective:'Preserved history; all old offers invalid.',taskType:'customer_test_archive',maxSteps:1,maxRetries:0,metadata:m});
    const at=new Date(clock()).toISOString(),testRunId=randomUUID();
    const metadata={scope:SCOPE,customer:m.customer,whatsapp:m.whatsapp,notificationsApproved:m.notificationsApproved,evidence:m.evidence,testRunId,createdAt:at,expiresAt:new Date(clock()+72*3600000).toISOString(),rootProposalId:null,notificationsRestoredAt:at};
    const saved=await storage.updateAutonomyTask(ID,ownerId,{metadata},row.stateVersion);if(!saved)throw fail('customer_test_confirmation_conflict');return this.review();
