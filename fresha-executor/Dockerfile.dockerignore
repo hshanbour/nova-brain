@@ -13,6 +13,7 @@
 !src/booking/fresha-creation-reconciliation.js
 !src/booking/fresha-telemetry.js
 !src/booking/fresha-poll-health.js
+!src/booking/fresha-executor-lock.js
 !src/booking/fresha-notification-safety.js
 !src/booking/fresha-owner-notifications.js
 !src/autonomy/

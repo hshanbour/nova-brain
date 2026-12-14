@@ -7,6 +7,9 @@ RUN npm ci --omit=dev
 COPY src/booking ./src/booking/
 COPY src/autonomy/local-worker-client.js ./src/autonomy/
 COPY fresha-executor ./fresha-executor
-RUN chmod 755 /app/fresha-executor/start.sh
+RUN sed -i 's/\r$//' /app/fresha-executor/start.sh \
+ && chmod 755 /app/fresha-executor/start.sh \
+ && sh -n /app/fresha-executor/start.sh \
+ && node --input-type=module -e "await import('./src/booking/fresha-browser-session.js'); await import('./src/booking/fresha-poll-health.js')"
 ENV DISPLAY=:99
 ENTRYPOINT ["/usr/bin/tini", "--", "/app/fresha-executor/start.sh"]
