@@ -3,6 +3,7 @@ import {createSharpCutsWhatsAppCoexistenceService} from './sharp-cuts-coexistenc
 import {deliveryEvidence} from './delivery-evidence.js';
 import {confirmationButtons,customerOffer,offerToken,bookingButton} from './booking-interactive.js';
 import {availabilityDecision} from '../booking/customer-availability.js';
+import {unconfirmedBookingMessage} from '../booking/customer-status.js';
 const hash=s=>createHash('sha256').update(s).digest('hex'),PREFIX='whatsapp_sharp-cuts-web_',STATE='owner_customer_whatsapp_state_v1';
 const isConfirm=s=>/^\s*(?:confirm|yes(?: please|,? book it)?|نعم|أكد|اكيد)\s*[.!]?\s*$/i.test(s);
 const isStop=s=>/^\s*(stop|unsubscribe|quit|end)\s*[.!]?\s*$/i.test(s);
@@ -109,7 +110,10 @@ export function createOwnerCustomerBookingTest({storage,ownerId,config,binding,c
   }
   if(!reply){
    if(r.proposalId){const q=await workflow.review(r.proposalId);if(['queued','running'].includes(q.job?.status))return{worked:false,waiting:true};
-    if(q.job?.status==='blocked')reply='I could not verify the Fresha result. I have not repeated the change. The shop needs to review this request.';
+    if(q.job?.status==='blocked'){
+     reply=unconfirmedBookingMessage(q.action);
+     task=await patch(task,{needsReview:true,operatorDiagnostic:{proposalId:q.id,jobId:q.job.id,reason:q.job.result?.reason||q.job.reason||'booking_result_unverified',submissionRecorded:q.job.result?.submissionRecorded??null,at:stamp()}});
+    }
     else if(q.receipt){const a=q.receipt;reply=`${a.cancelled?'Your cancellation is confirmed':'Your appointment is confirmed'} — ${a.service.trim()} with ${a.barber}, ${a.date} at ${a.time}. Reference: ${a.appointmentId}.`;}
     else if(q.state==='awaiting_confirmation'&&Date.parse(q.expiresAt)>clock()){reply=customerOffer(q);interactive=confirmationButtons(q);offer={proposalId:q.id,token:offerToken(q),expiresAt:q.expiresAt};}
     else reply='That time check has expired. Nothing has been booked. Reply Continue and I’ll check your saved details again.';

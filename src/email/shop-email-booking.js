@@ -1,3 +1,4 @@
+import {unconfirmedBookingMessage} from '../booking/customer-status.js';
 import {createHash,randomUUID} from 'node:crypto';
 import {offerToken,customerOffer} from '../whatsapp/booking-interactive.js';
 
@@ -74,7 +75,7 @@ export function createShopEmailBooking({storage,ownerId,binding,conversation,wor
      result={text:`${r.cancelled?'Your cancellation is confirmed':p.action==='reschedule'?'Your appointment has been moved':'Your appointment is confirmed'}: ${r.service.trim()} with ${r.barber} on ${r.date} at ${r.time}. Reference: ${r.appointmentId}.`,proposalId:p.id,appointmentId:r.appointmentId,calendarChanged:true,receipt:r,schedules:schedules.records};
     }else if(p.state==='awaiting_confirmation'&&Date.parse(p.expiresAt)>clock()){
      const token=offerToken(p);result={text:customerOffer(p)+' Reply Confirm to this email to approve these exact details, or tell me what you want to change. No booking change has been made.',subject:`Sharp Cuts appointment offer [SC-${token}]`,offer:{proposalId:p.id,token,expiresAt:p.expiresAt},proposalId:p.id,calendarChanged:false};
-    }else result={text:p.state==='submitted'?'Fresha has not returned a verified result yet. I have not repeated the booking change; the shop needs to reconcile it.':'I could not verify that slot. Nothing has been booked. Please tell me another time to check.',proposalId:p.id,calendarChanged:false,needsReview:p.state==='submitted'};
+    }else result={text:p.state==='submitted'?unconfirmedBookingMessage(p.action):'I could not verify that slot. Nothing has been booked. Please tell me another time to check.',proposalId:p.id,calendarChanged:false,needsReview:p.state==='submitted'};
    }else if(response.jobId){
     const j=await operations.result(response.jobId);if(['queued','running'].includes(j.status))return{waiting:true,writeSubmitted:false};
     // A customer can ask to check a specific slot before confirming. Preserve
