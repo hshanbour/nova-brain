@@ -18,8 +18,8 @@ async function fixture(){
  const add=(id,overrides={})=>messages.push({id,from:grant.customer.email,subject:'Re: Sharp Cuts [SC-'+prepared.reference+']',body:'Can I move my appointment?',receivedAt:new Date(now).toISOString(),authentication:{google:true,dmarcPass:true,dkimPass:true,fromDomain:'example.test'},...overrides});
  return{service,storage,grant,account,messages,sent,prompts,sender,add,advance:()=>now+=61000};
 }
-test('authenticated owner email becomes one scoped natural reply with secure review buttons, never a calendar write',async()=>{
- const f=await fixture();f.add('message-1');const r=await f.service.tick();assert.equal(r.accepted,true);assert.equal(r.calendarChanged,false);assert.equal(f.sent.length,1);assert.equal(f.sent[0].copy.recipient,'owner@example.test');assert.match(f.sent[0].copy.html,/Confirm attendance/);assert.match(f.sent[0].copy.html,/Reschedule/);assert.match(f.sent[0].copy.html,/Cancel/);assert.equal(f.sent[0].authority.appointmentId,'99001122');
+test('authenticated owner email becomes one scoped natural reply with one secure review link, never a calendar write',async()=>{
+ const f=await fixture();f.add('message-1');const r=await f.service.tick();assert.equal(r.accepted,true);assert.equal(r.calendarChanged,false);assert.equal(f.sent.length,1);assert.equal(f.sent[0].copy.recipient,'owner@example.test');assert.match(f.sent[0].copy.html,/Review your appointment/);assert.doesNotMatch(f.sent[0].copy.html,/>Confirm<|>Reschedule<|>Cancel</);assert.match(f.sent[0].copy.html,/Use Reschedule to check another time/);assert.equal(f.sent[0].authority.appointmentId,'99001122');
  f.advance();await f.service.tick();assert.equal(f.sent.length,1);assert.equal((await f.service.status()).processed,1);
 });
 test('other sender, forged authentication, old mail, missing reference and automated replies cannot reach the model or sending',async()=>{

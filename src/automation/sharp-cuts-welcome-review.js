@@ -1,4 +1,5 @@
 import {renderSharpCutsWelcome} from '../email/sharp-cuts-welcome-creative.js';
+import {seasonalCampaignPlan} from '../email/sharp-cuts-seasonal-plan.js';
 import {SHARP_CUTS_LAUNCH_EVIDENCE} from '../email/sharp-cuts-launch-evidence.js';
 import {withSenderRestriction} from '../email/sender-restriction.js';
 import {createHash} from 'node:crypto';
@@ -91,7 +92,7 @@ export function createWelcomeReview({storage,ownerId,customerReader,senderClient
     if(provider.status==='unavailable')blockers.unshift('Current Sender API readiness could not be read. Historical billing evidence is labelled separately.');
     return {projectId,campaignId:'sharp-cuts-welcome-back',title:'Welcome back / Fresh new look',status:review?'saved_for_review':'prepared_for_review',checkedAt:clock().toISOString(),
       ownerTest:withSenderRestriction(ev.status==='fulfilled'?ev.value.find(e=>e.action==='sharp_cuts_welcome_test_receipt')?.metadata?.receipt||null:null),
-      evidence:WELCOME_EVIDENCE,reconciliation,provider,suppression,copy,emailHtml:welcomeEmailHtml(copy),providerPreviewHtml:prepared.previewHtml||null,acceptance:SHARP_CUTS_LAUNCH_EVIDENCE,costs:welcomeCosts(),
+      evidence:WELCOME_EVIDENCE,reconciliation,provider,suppression,copy,emailHtml:welcomeEmailHtml(copy),providerPreviewHtml:prepared.previewHtml||null,acceptance:SHARP_CUTS_LAUNCH_EVIDENCE,costs:welcomeCosts(),seasonalPlan:seasonalCampaignPlan(copy),
       preparation:{...WELCOME_PROVIDER_PREPARATION,audienceMatched,ready:preparationReady,provider:prepared},
       audience:{emailAddressCandidates:1558,emailFreshaEligible:1240,mobileCandidates:1312,whatsappReachability:'Not checked for this audience',emailLaunchEligible:null,whatsappLaunchEligible:null,
         note:'1,562 preserved staged email profiles are not 1,562 unique email addresses. No customer was removed or added. Counts describe the original export, not a live refreshed customer list.'},
