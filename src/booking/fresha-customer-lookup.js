@@ -17,12 +17,15 @@ export function verifyCustomerCandidates(phone,candidates){
 
 export async function lookupFreshaCustomer(context,request){
  if(request.source!=='authenticated_whatsapp_inbound'||!/^\+44\d{10}$/.test(request.phone||'')||!/^[a-f0-9]{64}$/.test(request.contactId||''))denied('customer_lookup_scope_invalid');
- const p=await context.newPage();p.setDefaultTimeout(15000);p.setDefaultNavigationTimeout(30000);
+ let p,stage='customer_lookup_page';
  try{
+  p=await context.newPage();p.setDefaultTimeout(15000);p.setDefaultNavigationTimeout(30000);
   const url=new URL('/clients/list',ORIGIN);url.searchParams.set('client-list-query',request.phone);url.searchParams.set('client-list-offset','0');
+  stage='customer_lookup_navigation';
   await p.goto(url.href,{waitUntil:'domcontentloaded'});
   let current=new URL(p.url());if(current.origin!==ORIGIN||current.pathname!=='/clients/list'||current.searchParams.get('client-list-query')!==request.phone)denied('customer_lookup_origin_mismatch');
   const links=p.locator('a[href*="/clients/list/drawer/clients/"]'),empty=p.getByText('No clients found',{exact:true});
+  stage='customer_lookup_search_results';
   await links.first().or(empty).first().waitFor();
   // No broad directory export or diagnostics containing customer details.
   const paths=await links.evaluateAll(elements=>elements.map(e=>e.getAttribute('href')));
@@ -31,10 +34,14 @@ export async function lookupFreshaCustomer(context,request){
   if(ids.length>8)denied('customer_lookup_too_many_candidates');
   const candidates=[];
   for(const id of ids){
+   stage='customer_lookup_profile_navigation';
    const path='/clients/list/'+id+'/edit';await p.goto(ORIGIN+path,{waitUntil:'domcontentloaded'});current=new URL(p.url());
    if(current.origin!==ORIGIN||current.pathname!==path)denied('customer_lookup_profile_origin_mismatch');
+   stage='customer_lookup_profile_dialog';
    const d=p.getByRole('dialog',{name:'Edit client',exact:true}).filter({visible:true}).last();await d.waitFor();
+   stage='customer_lookup_country';
    await d.getByRole('button',{name:'Country code, United Kingdom +44',exact:true}).first().waitFor();
+   stage='customer_lookup_phone';
    const input=d.getByRole('textbox',{name:'Phone',exact:true});await input.waitFor();
    // A fresh navigation can expose an empty field before hydration. Wait for
    // a populated value; never record an empty field as a verified non-match.
@@ -42,5 +49,12 @@ export async function lookupFreshaCustomer(context,request){
    candidates.push({id,countryCode:'+44',phone:await input.inputValue()});
   }
   return{...verifyCustomerCandidates(request.phone,candidates),contactId:request.contactId,sourceRecordRef:request.sourceRecordRef,source:'Fresha live client contact fields'};
- }finally{await p.close().catch(()=>{});}
+ }catch(error){
+  // Retain only stage/origin evidence. Never log query URLs, contact values,
+  // directory snapshots or selector text containing a customer's details.
+  error.operationStage=stage;
+  try{error.onExpectedOrigin=new URL(p?.url()).origin===ORIGIN;}catch{error.onExpectedOrigin=false;}
+  if(error.name==='TimeoutError')error.message=stage+'_timeout';
+  throw error;
+ }finally{await p?.close().catch(()=>{});}
 }
