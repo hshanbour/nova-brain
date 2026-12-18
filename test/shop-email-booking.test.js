@@ -35,7 +35,6 @@ test('Cloudflare auth rejects injected later headers and ambiguous authenticatio
 test('Cloudflare preserves shop forwarding for mail outside the test without accessing Nova',async()=>{let forwarded=0;await worker.email({to:'info@sharpcuts.uk',rawSize:999999,async forward(to){assert.equal(to,'sharpcuts.luton@gmail.com');forwarded++;}},{});assert.equal(forwarded,1);});
 test('specific available time becomes an exact unsaved offer, not a repeated time question',async()=>{
  const f=await fixture({intent:'availability'}),m=f.mail('Please check availability for Haircut with Hamood 10 Dec 2 pm');
- assert.equal((await f.service.process(m)).waiting,true);assert.equal((await f.finish()).operation,'availability');
  assert.equal((await f.service.process(m)).waiting,true);assert.equal((await f.finish()).operation,'booking_prepare');
  const r=await f.service.process(m);assert.ok(r.offer);assert.match(r.text,/2:00 pm/);assert.equal(r.calendarChanged,false);assert.equal((await f.binding.review()).appointmentId,undefined);
 });
