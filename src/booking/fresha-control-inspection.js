@@ -6,7 +6,7 @@ import {join} from 'node:path';
 // to that new form. No Save, checkout, existing appointment or notification
 // setting is touched by this probe.
 export async function inspectAppointmentControls(context,root){
- const p=await context.newPage();p.setDefaultTimeout(30000);let stage='calendar';
+ const p=await context.newPage();p.setDefaultTimeout(30000);await p.bringToFront();let stage='calendar';
  const capture=async name=>writeFile(join(root,'inspection-'+name+'.txt'),await p.getByRole('dialog').last().ariaSnapshot(),{mode:0o600});
  try{
   await p.goto('https://partners.fresha.com/calendar?view=day&location_id=139805&calendar_selected_resources=e-working',{waitUntil:'domcontentloaded'});

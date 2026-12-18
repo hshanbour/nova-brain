@@ -18,7 +18,7 @@ test('unverified and unsupported phone sources never open a browser',async()=>{
  for(const request of [{phone:'+447700900111'}, {source:'authenticated_whatsapp_inbound',phone:'+17700900111',contactId:'a'.repeat(64)}])await assert.rejects(()=>lookupFreshaCustomer(context,request),/scope_invalid/);
 });
 test('unexpected search navigation fails closed and closes the read-only tab',async()=>{
- let closed=false;const p={setDefaultTimeout(){},setDefaultNavigationTimeout(){},async goto(){},url(){return'https://unrelated.example/clients/list';},async close(){closed=true;}};
+ let closed=false;const p={async bringToFront(){},setDefaultTimeout(){},setDefaultNavigationTimeout(){},async goto(){},url(){return'https://unrelated.example/clients/list';},async close(){closed=true;}};
  await assert.rejects(()=>lookupFreshaCustomer({async newPage(){return p;}},{source:'authenticated_whatsapp_inbound',phone:'+447700900111',contactId:'a'.repeat(64)}),/origin_mismatch/);assert.equal(closed,true);
 });
 
@@ -26,7 +26,7 @@ test('search result timeout is not mislabeled as business authentication or wron
  const root=await mkdtemp(join(tmpdir(),'nova-customer-lookup-'));let closed=false,url='about:blank';
  const timeout=Object.assign(Error('private selector content must not be retained'),{name:'TimeoutError'});
  const locator={first(){return this;},or(){return this;},async waitFor(){throw timeout;}};
- const page={setDefaultTimeout(){},setDefaultNavigationTimeout(){},async goto(value){url=value;},url(){return url;},locator(){return locator;},getByText(){return locator;},async close(){closed=true;}};
+ const page={async bringToFront(){},setDefaultTimeout(){},setDefaultNavigationTimeout(){},async goto(value){url=value;},url(){return url;},locator(){return locator;},getByText(){return locator;},async close(){closed=true;}};
  try{
   const service=createFreshaBrowserOperations({root,context:{async newPage(){return page;}},verifyBusiness:async()=>true});
   const result=await service.run('customer_lookup',{source:'authenticated_whatsapp_inbound',phone:'+447700900111',contactId:'a'.repeat(64)});

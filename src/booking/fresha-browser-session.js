@@ -1,6 +1,7 @@
 import {createFreshaTelemetry} from './fresha-telemetry.js';
 import {createFreshaBrowserOperations} from './fresha-browser-operations.js';
 import {acquireExecutorLock} from './fresha-executor-lock.js';
+import {createBusinessVerification} from './fresha-business-verification.js';
 import {stat, mkdir, realpath, writeFile, rename} from 'node:fs/promises';
 import {resolve, relative, isAbsolute, join} from 'node:path';
 
@@ -43,6 +44,9 @@ export async function startFreshaBrowserSession({root,repositoryRoot,chromium,ch
       // Keep the browser sandbox enabled. No remote-debugging port, extensions,
       // credential export, traces or screen recordings.
       chromiumSandbox:true,args:['--disable-background-networking','--disable-sync'],
+      // Playwright normally disables Chrome's background throttling. Restore it
+      // so the idle calendar cannot compete equally with the active operation.
+      ignoreDefaultArgs:['--disable-background-timer-throttling','--disable-backgrounding-occluded-windows','--disable-renderer-backgrounding'],
     });
     telemetry.timing('browser_launch',Date.now()-startup);
     const page=context.pages()[0]||await context.newPage();
@@ -66,40 +70,36 @@ export async function startFreshaBrowserSession({root,repositoryRoot,chromium,ch
     // Independently read the business label from Fresha's authenticated settings
     // page. Keep this evidence in memory, scoped to this browser lifetime. A
     // generic Add button or a remembered location URL is not account evidence.
-    let verifiedBusiness=false,nextBusinessCheck=0;
-    async function verifyBusiness(){
-      if(Date.now()<nextBusinessCheck)return verifiedBusiness;
+    const verifyBusiness=createBusinessVerification({read:async()=>{
       const began=Date.now(),check=await context.newPage();
       try {
+        await check.bringToFront();
         await check.goto('https://partners.fresha.com/setup',{waitUntil:'domcontentloaded',timeout:45000});
-        await check.getByText('Manage settings for SHARP CUTS.',{exact:true}).waitFor({state:'visible',timeout:15000});
-        verifiedBusiness=new URL(check.url()).origin==='https://partners.fresha.com';
-        verifyBusiness.failureReason=null;nextBusinessCheck=Date.now()+10*60000;
+        await check.getByText('Manage settings for SHARP CUTS.',{exact:true}).waitFor({state:'visible',timeout:30000});
+        return {verified:new URL(check.url()).origin==='https://partners.fresha.com'};
       } catch {
-        verifiedBusiness=false;
         const current=new URL(check.url());
         const state={at:new Date().toISOString(),expectedOrigin:current.origin==='https://partners.fresha.com',page:current.pathname.startsWith('/users/login')?'login':current.pathname==='/setup'?'business_settings':'other'};
-        verifyBusiness.failureReason=state.page==='login'?'fresha_reauthentication_required':'fresha_business_check_temporarily_unavailable';nextBusinessCheck=Date.now()+5*60000;
         await writeFile(join(dir,'business-check-diagnostic.json'),JSON.stringify(state),{mode:0o600});
         if(state.expectedOrigin&&state.page==='business_settings'){try{await writeFile(join(dir,'business-check-controls.txt'),await check.locator('body').ariaSnapshot({timeout:2000}),{mode:0o600});}catch{}}
+        return {verified:false,reason:state.page==='login'?'fresha_reauthentication_required':'fresha_business_check_temporarily_unavailable'};
       }
       finally { telemetry.timing('business_verification',Date.now()-began);await check.close(); }
-      return verifiedBusiness;
-    }
+    }});
     if(await page.getByRole('button',{name:'Add',exact:true}).isVisible().catch(()=>false))await verifyBusiness();
     async function inspect(){
       const active=context.pages().find(p=>p.url().startsWith('https://partners.fresha.com'))||page;
       const visible=async locator=>locator.isVisible().catch(()=>false);
       const calendarVisible=await visible(active.getByRole('button',{name:'Add',exact:true}));
-      if(calendarVisible&&!verifiedBusiness)await verifyBusiness();
-      if(!calendarVisible&&new URL(active.url()).pathname.startsWith('/users/login')){verifiedBusiness=false;nextBusinessCheck=0;}
-      const businessVisible=verifiedBusiness&&isSharpCutsCalendar(active.url());
+      if(calendarVisible&&!verifyBusiness.current())await verifyBusiness();
+      if(!calendarVisible&&new URL(active.url()).pathname.startsWith('/users/login'))verifyBusiness.reset();
+      const businessVisible=verifyBusiness.current()&&isSharpCutsCalendar(active.url());
       const challengeVisible=await visible(active.getByText(/verify you are human|security verification|enter.*verification code/i).first());
       return {...connectionEvidence({url:active.url(),calendarVisible,businessVisible,challengeVisible}),observedAt:new Date().toISOString(),localOnly,workerConnected:false,loginInputVerified};
     }
     async function saveStatus(){const status=await inspect(),tmp=join(dir,'status.tmp');await writeFile(tmp,JSON.stringify(status),{mode:0o600});await rename(tmp,join(dir,'status.json'));return status;}
     async function inspectAvailableTimes(){
-      if(!verifiedBusiness)throw Object.assign(Error('Business must be verified first.'),{code:'business_verification_required'});
+      if(!verifyBusiness.current())throw Object.assign(Error('Business must be verified first.'),{code:'business_verification_required'});
       const probe=await context.newPage();
       let stage='calendar';
       try {

@@ -22,7 +22,7 @@ export function createFreshaBrowserOperations({context,root,verifyBusiness,telem
  if(operation==='customer_lookup'){stage=mark('customer_lookup');return await lookupFreshaCustomer(context,request);}
  const date=operation==='availability'?request.date:new Date().toISOString().slice(0,10);
  if(!/^20\d{2}-\d{2}-\d{2}$/.test(date))throw Error('invalid_date');
- stage=mark('calendar');p=await context.newPage();p.setDefaultTimeout(12000);p.setDefaultNavigationTimeout(30000);await p.goto(origin+'/calendar?date='+date+'&view=day&location_id='+LOCATION+'&calendar_selected_resources=e-working',{waitUntil:'domcontentloaded'});
+ stage=mark('calendar');p=await context.newPage();await p.bringToFront();p.setDefaultTimeout(12000);p.setDefaultNavigationTimeout(30000);await p.goto(origin+'/calendar?date='+date+'&view=day&location_id='+LOCATION+'&calendar_selected_resources=e-working',{waitUntil:'domcontentloaded'});
  const u=new URL(p.url());if(u.origin!==origin||u.searchParams.get('location_id')!==LOCATION)throw Error('wrong_calendar');
  stage=mark('add_menu');await p.getByRole('button',{name:'Add',exact:true}).click({noWaitAfter:true});stage=mark('appointment_menu');await p.getByRole('button',{name:'Appointment',exact:true}).click({noWaitAfter:true});stage=mark('available_times');
  // Inspect only the new, unsaved appointment drawer. Never export the calendar

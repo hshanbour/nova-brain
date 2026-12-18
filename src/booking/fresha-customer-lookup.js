@@ -19,7 +19,7 @@ export async function lookupFreshaCustomer(context,request){
  if(request.source!=='authenticated_whatsapp_inbound'||!/^\+44\d{10}$/.test(request.phone||'')||!/^[a-f0-9]{64}$/.test(request.contactId||''))denied('customer_lookup_scope_invalid');
  let p,stage='customer_lookup_page';
  try{
-  p=await context.newPage();p.setDefaultTimeout(15000);p.setDefaultNavigationTimeout(30000);
+  p=await context.newPage();p.setDefaultTimeout(15000);p.setDefaultNavigationTimeout(30000);await p.bringToFront();
   const url=new URL('/clients/list',ORIGIN);url.searchParams.set('client-list-query',request.phone);url.searchParams.set('client-list-offset','0');
   stage='customer_lookup_navigation';
   await p.goto(url.href,{waitUntil:'domcontentloaded'});

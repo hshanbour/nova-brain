@@ -21,6 +21,20 @@ export async function continueToBookingSummary(page,dialog){
  await dialog.getByRole('button',{name:'Continue',exact:true}).click({noWaitAfter:true});
  await page.getByRole('button',{name:'Save',exact:true}).waitFor({timeout:30000});
 }
+export async function openCustomerServicePicker(page,serviceName){
+ // This changes an unsaved form only. The 18 December failure completed the
+ // transition despite a click timeout and restored an old Suggested times form.
+ // Never click View available times twice or accept that form's old selection.
+ const service=page.getByRole('button',{name:serviceName,exact:true});
+ const completed=page.getByRole('button',{name:'Services , Completed',exact:true});
+ const destination=service.or(completed).first();
+ try{await page.getByRole('button',{name:'View available times',exact:true}).click({noWaitAfter:true,timeout:15000});}
+ catch(error){if(error.name!=='TimeoutError')throw error;await destination.waitFor({timeout:5000});}
+ origin(page);
+ await destination.waitFor({timeout:30000});
+ if(await completed.isVisible())await completed.click({noWaitAfter:true});
+ await service.waitFor({timeout:30000});
+}
 const conflict=text=>/conflict|not available|overlap|double.book/i.test(text);
 export function appointmentSummaryPattern(d){const escape=s=>String(s).replace(/[.*+?^${}()|[\]\\]/g,'\\$&');return new RegExp('^'+escape(d.time)+'\\s*•\\s*'+escape(d.durationMinutes)+'m\\s*•\\s*'+escape(d.barber)+'(?:\\s*Preferred team member)?$');}
 export function hasAppointmentSummary(text,d){return new RegExp(appointmentSummaryPattern(d).source,'m').test(text.replace(/\r/g,''));}
@@ -55,7 +69,7 @@ export function createFreshaBookingBrowser({context,root,verifyBusiness,clock=Da
    const u=new URL(p.url());if(u.origin!==ORIGIN||u.pathname!==`/clients/list/drawer/clients/${c.id}`)throw Error('customer_profile_origin_mismatch');
    stage=mark('customer_profile_loaded');await p.getByRole('button',{name:c.email,exact:true}).waitFor();stage=mark('customer_book_now');await p.getByRole('button',{name:'Book now',exact:true}).click({noWaitAfter:true});
    stage=mark('customer_calendar_navigation');await waitForCustomerCalendar(p,c.id);
-   stage=mark('customer_available_times');await p.getByRole('button',{name:'View available times',exact:true}).click({noWaitAfter:true});
+   stage=mark('customer_available_times');await openCustomerServicePicker(p,d.service);
   }else{await p.getByRole('button',{name:'Add',exact:true}).click({noWaitAfter:true});await p.getByRole('button',{name:'Appointment',exact:true}).click({noWaitAfter:true});}
   stage=mark('service_picker');const service=p.getByRole('button',{name:d.service,exact:true});await service.or(p.getByText('View available times',{exact:true})).first().waitFor();if(!await service.isVisible())await p.getByText('View available times',{exact:true}).click({noWaitAfter:true});
   await service.click({noWaitAfter:true});stage=mark('service_continue');await p.getByRole('button',{name:'Continue',exact:true}).click({noWaitAfter:true});stage=mark('team_selection');await p.getByRole('button',{name:'Any team member',exact:true}).click({noWaitAfter:true});await p.getByRole('button',{name:d.barber,exact:true}).click({noWaitAfter:true});stage=mark('date_verification');await verifyFreshaAvailabilityDate(p,d.date,{select:!!d.customer});

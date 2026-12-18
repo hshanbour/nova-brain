@@ -14,7 +14,7 @@ export async function ownerNotifications(context,root,q,clock=Date.now){
  let saved;try{saved=JSON.parse(await readFile(file,'utf8'));}catch(e){if(e.code!=='ENOENT')throw e;}
  if(saved&&(saved.customerId!==c.id||saved.email!==c.email||saved.mobile!==c.mobile))throw Error('notification_snapshot_mismatch');
  async function persist(value){await mkdir(folder,{recursive:true,mode:0o700});await writeFile(file+'.tmp',JSON.stringify(value),{mode:0o600});await rename(file+'.tmp',file);saved=value;}
- const p=await context.newPage();p.setDefaultTimeout(15000);
+ const p=await context.newPage();p.setDefaultTimeout(15000);await p.bringToFront();
  async function open(){const path='/clients/list/'+c.id+'/edit';await p.goto(ORIGIN+path,{waitUntil:'domcontentloaded',timeout:30000});const u=new URL(p.url());if(u.origin!==ORIGIN||u.pathname!==path)throw Error('notification_origin_mismatch');const d=p.getByRole('dialog',{name:'Edit client',exact:true}).filter({visible:true}).last();await d.waitFor();await waitForNotificationCustomer(d,c);await d.getByRole('button',{name:'Settings',exact:true}).click();return d;}
  const read=async d=>Object.fromEntries(await Promise.all(Object.entries(labels).map(async([key,name])=>[key,await d.getByRole('checkbox',{name,exact:true}).isChecked()])));
  try{let d=await open(),observed=await read(d),target=null;
