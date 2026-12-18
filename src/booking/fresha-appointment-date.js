@@ -33,7 +33,14 @@ export async function prepareAppointmentDateTime(page,original,target){
   // Fresha exposes irregular available times as exact Suggested times buttons;
   // its dropdown does not necessarily contain every such time. Never round.
   const suggested=editor.getByRole('button',{name:label});
-  if(await suggested.count()===1&&await suggested.isVisible())await suggested.click({noWaitAfter:true});
+  // Observed 18 Dec: a suggested-time click also closes/applies this editor.
+  // Return it as the commit control; the caller journals before clicking it.
+  if(await suggested.count()===1&&await suggested.isVisible()){
+   if(!await suggested.isEnabled())throw Error('target_time_unavailable');
+   if(/conflict|not available|overlap|double.book/i.test(await editor.innerText()))throw Error('edited_slot_conflict');
+   if(await editor.getByRole('checkbox').count())throw Error('edited_notification_controls_require_inspection');
+   return suggested;
+  }
   else{await time.click({noWaitAfter:true});const option=page.getByRole('option',{name:label});await option.waitFor();if(await option.count()!==1)throw Error('time_option_ambiguous');await option.click({noWaitAfter:true});}
  }
  if((await time.innerText()).replace(/\s/g,'').toLowerCase()!==target.time.replace(/\s/g,''))throw Error('edited_time_mismatch');

@@ -2,8 +2,9 @@ import {prepareAppointmentDateTime} from './fresha-appointment-date.js';
 import {writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 
-// Read controls on an unsaved, customer-free form. No Save, Apply, checkout,
-// existing appointment or notification setting is touched by this probe.
+// Read controls on an unsaved, customer-free form. Date/time changes are local
+// to that new form. No Save, checkout, existing appointment or notification
+// setting is touched by this probe.
 export async function inspectAppointmentControls(context,root){
  const p=await context.newPage();p.setDefaultTimeout(30000);let stage='calendar';
  const capture=async name=>writeFile(join(root,'inspection-'+name+'.txt'),await p.getByRole('dialog').last().ariaSnapshot(),{mode:0o600});
@@ -24,7 +25,9 @@ export async function inspectAppointmentControls(context,root){
   await writeFile(join(root,'inspection-date-buttons.json'),JSON.stringify(await p.getByRole('group',{name:'Edit date and time',exact:true}).getByRole('button').evaluateAll(es=>es.map(e=>({text:e.textContent,attributes:Object.fromEntries([...e.attributes].filter(a=>/aria|data-qa/.test(a.name)).map(a=>[a.name,a.value]))})))),{mode:0o600});
   await p.getByRole('group',{name:'Edit date and time',exact:true}).getByRole('button',{name:'Back',exact:true}).click({noWaitAfter:true});
   stage='service';await service.click({noWaitAfter:true});await p.getByLabel('Start time',{exact:true}).waitFor();await capture('service');await p.getByRole('group',{name:'Edit service',exact:true}).getByRole('button',{name:'Back',exact:true}).click({noWaitAfter:true});
-  stage='different_day_form';const date=new Date().toISOString().slice(0,10),next=new Date(Date.parse(date+'T12:00:00Z')+86400000).toISOString().slice(0,10);await prepareAppointmentDateTime(p,{date,barber:parts[3].trim()},{date:next,barber:parts[3].trim(),time:'5:50 pm'});await capture('different-day-ready-no-apply');
+  stage='different_day_form';const date=new Date().toISOString().slice(0,10),next=new Date(Date.parse(date+'T12:00:00Z')+86400000).toISOString().slice(0,10);const apply=await prepareAppointmentDateTime(p,{date,barber:parts[3].trim()},{date:next,barber:parts[3].trim(),time:'5:50 pm'});
+  if(!new URL(p.url()).pathname.includes('new-appointment'))throw Error('inspection_unsaved_form_required');
+  await apply.click({noWaitAfter:true});await p.getByRole('group',{name:'Edit date and time',exact:true}).waitFor({state:'hidden'});await p.getByRole('button',{name:'Save',exact:true}).waitFor();await capture('different-day-unsaved-summary');
   return{state:'controls_inspected',writes:false,stage};
  }catch(e){await writeFile(join(root,'inspection-failure.json'),JSON.stringify({stage,error:String(e.message).slice(0,1000)}),{mode:0o600});await capture('failed-controls').catch(()=>{});throw e;}finally{await p.close();}
 }
