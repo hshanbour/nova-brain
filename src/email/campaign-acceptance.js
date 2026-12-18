@@ -1,9 +1,15 @@
 import {createHash} from 'node:crypto';
 import {OWNER_GROUP,OWNER_RECIPIENTS} from './owner-campaign-transport.js';
+import {SENDER_FREE_BRANDING,SENDER_FREE_BRANDING_CURRENT} from './sender-free-branding.js';
 const ROUND='20261218',SOURCE='J6P5lD';
 const hash=s=>createHash('sha256').update(s).digest('hex');
 const fail=code=>Object.assign(Error(code),{code,statusCode:409});
 const html=c=>String(c?.html?.html_content??c?.content??'').replace(/\r\n/g,'\n').replaceAll('{{ unsubscribe_link }}','{$unsubscribe_link}').trim();
+// Sender's editor saves a footer; campaign delivery adds its mandatory footer.
+// Remove only the exact observed editor block from a NEW copy's payload. The
+// original draft stays intact and Sender still supplies its required branding.
+export const campaignCopyHtml=c=>html(c).replace(SENDER_FREE_BRANDING,'').replace(SENDER_FREE_BRANDING_CURRENT,'');
+const comparable=c=>campaignCopyHtml(c).replace(/>\s+</g,'><');
 const held=c=>c?.status==='DRAFT'&&!c.schedule_time&&!c.sent_time&&c.sent_count===0;
 const groups=c=>(c?.campaign_groups||[]).map(g=>typeof g==='string'?g:g.id);
 export function createCampaignAcceptanceTransport(request){
@@ -20,7 +26,7 @@ export function createCampaignAcceptanceTransport(request){
   if(campaignId===SOURCE||!/^[A-Za-z0-9]{2,30}$/.test(campaignId||''))throw fail('owner_test_campaign_required');
   const s=await source(),[copy,validation]=await Promise.all([request('/campaigns/'+campaignId),request('/campaigns/'+campaignId+'/errors')]),b=copy.data;
   const checks={...s.checks,isolatedDraft:b?.id===campaignId&&held(b),exactGroup:JSON.stringify(groups(b))===JSON.stringify([OWNER_GROUP])&&!b.send_to_all&&!b.segments?.length&&b.recipient_count===3,
-   sameCreative:html(s.a)===html(b)&&['subject','preheader','from','reply_to'].every(k=>s.a[k]===b[k]),noTestFollowup:b?.auto_followup_active===false||b?.auto_followup_active===0,providerReady:Array.isArray(validation.errors)&&validation.errors.length===0,
+   sameCreative:comparable(s.a)===comparable(b)&&['subject','preheader','from','reply_to'].every(k=>s.a[k]===b[k]),noTestFollowup:b?.auto_followup_active===false||b?.auto_followup_active===0,providerReady:Array.isArray(validation.errors)&&validation.errors.length===0,
    directLinks:(s.a?.disable_click_tracking===true||s.a?.disable_click_tracking===1)&&(b?.disable_click_tracking===true||b?.disable_click_tracking===1)};
   return{ready:Object.values(checks).every(Boolean),checks,campaignId,originalCampaignId:SOURCE,creativeHash:hash(html(b)),originalStatus:s.a?.status,originalSubmitted:s.a?.sent_count,testStatus:b?.status,testSubmitted:b?.sent_count,recipients:OWNER_RECIPIENTS,subject:b?.subject,tracking:{original:s.a?.disable_click_tracking??null,test:b?.disable_click_tracking??null},errors:(validation.errors||[]).map(x=>String(x.title).slice(0,180)),checkedAt:new Date().toISOString()};
  }
@@ -29,7 +35,7 @@ export function createCampaignAcceptanceTransport(request){
   async prepareAcceptance({idempotencyKey}){
    if(!/^owner_acceptance_20261218_[a-f0-9]{64}-prepare$/.test(idempotencyKey||''))throw fail('owner_acceptance_authority_required');
    const s=await source();if(!s.ready)throw fail('owner_acceptance_source_not_ready');
-   const a=s.a,result=await request('/campaigns',{method:'POST',idempotencyKey,body:{title:'Sharp Cuts — Welcome Back',subject:a.subject,preheader:a.preheader,from:a.from,reply_to:a.reply_to,content_type:'html',content:html(a),groups:[OWNER_GROUP],segments:[],google_analytics:0,auto_followup_active:false,disable_click_tracking:true}});
+   const a=s.a,result=await request('/campaigns',{method:'POST',idempotencyKey,body:{title:'Sharp Cuts — Welcome Back',subject:a.subject,preheader:a.preheader,from:a.from,reply_to:a.reply_to,content_type:'html',content:campaignCopyHtml(a),groups:[OWNER_GROUP],segments:[],google_analytics:0,auto_followup_active:false,disable_click_tracking:true}});
    const b=result.data;if(!b||b.id===SOURCE||!/^[A-Za-z0-9]{2,30}$/.test(b.id||'')||!held(b))throw fail('owner_acceptance_creation_uncertain');
    return{campaignId:b.id,created:true,status:'DRAFT',creativeHash:hash(html(a)),customerCampaignSent:false};
   },
