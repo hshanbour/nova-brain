@@ -16,4 +16,4 @@ export function explicitBookingFields(text,catalogue,now=Date.now()){
  return out;
 }
 export function mergeBookingFields(known,plan,explicit={}){const next={...known};for(const k of plan.clearFields||[])if(fields.includes(k))delete next[k];for(const k of fields)if(plan[k])next[k]=plan[k];return{...next,...explicit};}
-export function missingBookingQuestion(slots){const missing=fields.filter(k=>!slots[k]);const wording={service:'Which haircut would you like?',barber:'Which barber would you prefer?',date:'Which day would you like?',time:'What time would suit you?'};return wording[missing[0]]||null;}
+export function missingBookingQuestion(slots){const missing=['service','date','time'].filter(k=>!slots[k]);const wording={service:'Which haircut would you like?',barber:'Which barber would you prefer?',date:'Which day would you like?',time:'What time would suit you?'};return wording[missing[0]]||null;}

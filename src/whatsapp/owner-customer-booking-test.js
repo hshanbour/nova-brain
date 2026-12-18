@@ -2,6 +2,7 @@ import {createHash,createHmac,randomUUID} from 'node:crypto';
 import {createSharpCutsWhatsAppCoexistenceService} from './sharp-cuts-coexistence.js';
 import {deliveryEvidence} from './delivery-evidence.js';
 import {confirmationButtons,customerOffer,offerToken,bookingButton} from './booking-interactive.js';
+import {availabilityDecision} from '../booking/customer-availability.js';
 const hash=s=>createHash('sha256').update(s).digest('hex'),PREFIX='whatsapp_sharp-cuts-web_',STATE='owner_customer_whatsapp_state_v1';
 const isConfirm=s=>/^\s*(?:confirm|yes(?: please|,? book it)?|نعم|أكد|اكيد)\s*[.!]?\s*$/i.test(s);
 const isStop=s=>/^\s*(stop|unsubscribe|quit|end)\s*[.!]?\s*$/i.test(s);
@@ -82,7 +83,26 @@ export function createOwnerCustomerBookingTest({storage,ownerId,config,binding,c
    task=await patch(task,{state:'waiting',response,interpretedAt:stamp(),timing:{...task.metadata.timing,modelMs:response.timing?.modelMs||0}});if(response.proposalId)state=await patch(state,{proposalId:response.proposalId});
   }
   if(task.metadata.state==='interpreting'||task.metadata.state==='blocked')return{worked:false,reason:task.metadata.reason||'turn_needs_reconciliation'};
-  let reply=task.metadata.reply,interactive=task.metadata.interactive||null,offer=null;const r=task.metadata.response;
+  let reply=task.metadata.reply,interactive=task.metadata.interactive||null,offer=null;let r=task.metadata.response;
+  if(!reply&&r.proposalId){
+   const q=await workflow.review(r.proposalId);
+   if(q.action==='create'&&q.job?.result?.reason==='slot_unavailable_original_unchanged'&&q.job.result.submissionRecorded===false&&!task.metadata.writeSubmitted){
+    const status=await operations.status(),jobs=[];
+    for(const [i,barber] of status.catalogue.staff.entries())jobs.push((await operations.request({operation:'availability',date:q.details.date,service:q.details.service,barber,requestId:'alternatives:'+ref+':'+i})).id);
+    r={...r,proposalId:null,availabilityJobs:jobs,availabilityCriteria:{date:q.details.date,service:q.details.service,barber:q.details.barber,time:q.details.time,window:null}};
+    task=await patch(task,{response:r});state=await patch(state,{proposalId:null,offer:null});
+   }
+  }
+  if(!reply&&r.availabilityJobs&&!r.proposalId){
+   const reads=await Promise.all(r.availabilityJobs.map(id=>operations.result(id)));
+   if(reads.some(j=>['queued','running'].includes(j.status)))return{worked:false,waiting:true};
+   const decision=availabilityDecision(r.availabilityCriteria,reads);
+   if(decision.selection){
+    const c=r.availabilityCriteria,s=decision.selection;
+    const q=await workflow.prepare({testOnly:true,ownerCustomerTest:true,bookingAction:'create',date:c.date,service:c.service,barber:s.barber,time:s.time,requestId:'availability-offer:'+ref});
+    r={...r,proposalId:q.id};task=await patch(task,{response:r,availabilityDecision:decision});state=await patch(state,{proposalId:q.id});
+   }else{reply=decision.message;task=await patch(task,{state:'ready',reply,interactive:null,offer:null,readyAt:stamp(),availabilityDecision:decision});}
+  }
   if(!reply){
    if(r.proposalId){const q=await workflow.review(r.proposalId);if(['queued','running'].includes(q.job?.status))return{worked:false,waiting:true};
     if(q.job?.status==='blocked')reply='I could not verify the Fresha result. I have not repeated the change. The shop needs to review this request.';

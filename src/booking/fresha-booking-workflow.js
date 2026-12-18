@@ -58,6 +58,7 @@ export function createFreshaBookingWorkflow({storage,ownerId,operations,ownerCus
     async confirm({proposalId,confirmation,approval},principal={kind:'owner_preview'}) {
       let t=await current(await owned(proposalId,principal),principal),m=t.metadata;
       if(m.details.customer&&ownerCustomerTest?.assertActive)await ownerCustomerTest.assertActive(m.details.customer);
+      if(m.details.customer&&ownerCustomerTest?.assertAllowed)await ownerCustomerTest.assertAllowed(m.details,m.action);
       if(m.state==='verified')return this.review(proposalId,principal);
       if(m.state==='submitted'){
         // Repair the enqueue/receipt crash window without a new write identity.
