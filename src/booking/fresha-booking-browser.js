@@ -33,6 +33,7 @@ export async function openCustomerServicePicker(page,serviceName){
  origin(page);
  await destination.waitFor({timeout:30000});
  if(await completed.isVisible()){
+  if(!origin(page).pathname.includes('new-appointment'))throw Error('unsaved_service_form_required');
   await completed.click({noWaitAfter:true});
   const existing=page.getByRole('group',{name:'Add more services',exact:true});
   await existing.or(page.getByRole('group',{name:'Select services',exact:true})).first().waitFor();
@@ -47,6 +48,21 @@ export async function openCustomerServicePicker(page,serviceName){
   }
  }
  await service.waitFor({timeout:30000});
+}
+export async function readCreationCandidate(page,j,{pause=()=>new Promise(r=>setTimeout(r,500)),attempts=20}={}){
+ // Save's route transition is not proof that the calendar has refreshed. Read
+ // the journalled date explicitly before comparing IDs, never the stale list
+ // behind a customer form. This is a read, not another Save.
+ await page.goto(calendar(j.details.date),{waitUntil:'domcontentloaded',timeout:30000});
+ const u=origin(page);if(u.searchParams.get('date')!==j.details.date)throw Error('creation_calendar_date_mismatch');
+ await page.getByRole('button',{name:'Add',exact:true}).waitFor({timeout:30000});
+ const cards=page.locator('[id^="calendar-event-booking-"]');await cards.first().waitFor({timeout:30000});
+ for(let n=0;n<attempts;n++){
+  const ids=await cards.evaluateAll(es=>es.map(e=>e.id)),added=[...new Set(ids)].filter(id=>!j.beforeIds.includes(id));
+  if(added.length)return soleNewBookingId(j.beforeIds,ids);
+  if(n+1<attempts)await pause();
+ }
+ throw Error('creation_reference_requires_reconciliation');
 }
 const conflict=text=>/conflict|not available|overlap|double.book/i.test(text);
 export function appointmentSummaryPattern(d){const escape=s=>String(s).replace(/[.*+?^${}()|[\]\\]/g,'\\$&');return new RegExp('^'+escape(d.time)+'\\s*•\\s*'+escape(d.durationMinutes)+'m\\s*•\\s*'+escape(d.barber)+'(?:\\s*Preferred team member)?$');}
@@ -130,17 +146,22 @@ export function createFreshaBookingBrowser({context,root,verifyBusiness,clock=Da
  async function identify(j,existingPage=null){
   if(j.appointmentId)return j;
   if(!j.attempted||!j.details||!j.submittedAt||!Array.isArray(j.beforeIds))throw Error('creation_reference_requires_reconciliation');
-  stage=mark('creation_reconciliation');const calendarPage=existingPage||await open(j.details.date);let id;
-  try{origin(calendarPage);await calendarPage.locator('[id^="calendar-event-booking-"]').first().waitFor();id=soleNewBookingId(j.beforeIds,await calendarPage.locator('[id^="calendar-event-booking-"]').evaluateAll(es=>es.map(e=>e.id)));}finally{if(!existingPage)await calendarPage.close();}
+  stage=mark('creation_reconciliation');const calendarPage=existingPage||await context.newPage();observe(calendarPage);calendarPage.setDefaultTimeout(30000);await calendarPage.bringToFront();
+  try{const id=await readCreationCandidate(calendarPage,j);
   // Exact service, staff, time, walk-in state and URL binding are checked first.
   // Then require the provider's creation audit for this account and Save minute.
-  const found=await details({...j.details,appointmentId:id},{existingPage});
-  try{await found.p.getByRole('button',{name:'Options',exact:true}).click({noWaitAfter:true});await found.p.getByRole('menuitem',{name:'View appointment activity',exact:true}).click({noWaitAfter:true});const activity=found.p.getByRole('group',{name:'Appointment activity',exact:true});await activity.getByText('Appointment created',{exact:true}).waitFor();const audit=verifyCreationAudit(await activity.innerText(),j.submittedAt);j={...j,appointmentId:id,detailUrl:found.detailUrl,reconciliation:{...audit,source:'Fresha appointment activity',verifiedAt:new Date(clock()).toISOString()}};await save(j.proposalId,j);return j;}finally{if(!existingPage)await found.p.close();}
+  const found=await details({...j.details,appointmentId:id},{existingPage:calendarPage});
+  await found.p.getByRole('button',{name:'Options',exact:true}).click({noWaitAfter:true});await found.p.getByRole('menuitem',{name:'View appointment activity',exact:true}).click({noWaitAfter:true});const activity=found.p.getByRole('group',{name:'Appointment activity',exact:true});await activity.getByText('Appointment created',{exact:true}).waitFor();const audit=verifyCreationAudit(await activity.innerText(),j.submittedAt);j={...j,appointmentId:id,detailUrl:found.detailUrl,reconciliation:{...audit,source:'Fresha appointment activity',verifiedAt:new Date(clock()).toISOString()}};await save(j.proposalId,j);return j;}finally{if(!existingPage)await calendarPage.close().catch(()=>{});}
  }
  async function verified(q,j,existingPage=null){
+  const identifiedNow=!j.appointmentId;
+  if(identifiedNow&&q.action!=='create')throw Error('original_appointment_reference_required');
   j=await identify(j,existingPage);const expected={...q.details,appointmentId:j.appointmentId};
   let result;
-  try{result=await details(expected,{cancelled:q.action==='cancel',detailUrl:j.detailUrl,existingPage});}
+  // A newly identified creation already passed exact customer/service/date/time
+  // read-back and the provider audit in this call. Do not reload the same large
+  // application twice more. Previously known IDs still require a fresh read.
+  try{result=identifiedNow?{p:existingPage,detailUrl:j.detailUrl}:await details(expected,{cancelled:q.action==='cancel',detailUrl:q.action==='create'&&!existingPage?null:j.detailUrl,existingPage});}
   catch(error){
    if(!['booking_summary_mismatch','booking_date_mismatch'].includes(error.message)||q.action!=='reschedule'||q.original?.appointmentId!==j.appointmentId)throw error;
    // A failed move is not a successful reschedule. Positively read the original
@@ -156,7 +177,7 @@ export function createFreshaBookingBrowser({context,root,verifyBusiness,clock=Da
    const activity=result.p.getByRole('group',{name:'Appointment activity',exact:true});await activity.getByText('Appointment created',{exact:true}).waitFor();
    const audit=verifyCreationAudit(await activity.innerText(),j.submittedAt);bookingReference=audit.reference;j={...j,reconciliation:{...audit,source:'Fresha appointment activity',verifiedAt:new Date(clock()).toISOString()}};
   }
-  await result.p.close();
+  await result.p?.close();
   const receipt={state:'booking_verified',proposalId:q.proposalId,action:q.action,...q.details,appointmentId:j.appointmentId,bookingReference,cancelled:q.action==='cancel',walkIn:!q.details.customer,customerRef:q.details.customer?.id||null,customerCreated:false,notificationSafety:j.notificationSafety||null,notifications:q.details.customer?'provider_settings':false,observedAt:new Date(clock()).toISOString()};
   await save(q.proposalId,{...j,detailUrl:result.detailUrl,receipt});return receipt;
  }

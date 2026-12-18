@@ -3,9 +3,17 @@ import assert from 'node:assert/strict';
 import {mkdtemp,readFile,writeFile,mkdir,rm} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {tmpdir} from 'node:os';
-import {createFreshaBookingBrowser,appointmentSummaryPattern,hasAppointmentSummary,waitForCustomerCalendar,verifyCancellationControls,openCustomerServicePicker} from '../src/booking/fresha-booking-browser.js';
+import {createFreshaBookingBrowser,appointmentSummaryPattern,hasAppointmentSummary,waitForCustomerCalendar,verifyCancellationControls,openCustomerServicePicker,readCreationCandidate} from '../src/booking/fresha-booking-browser.js';
 import {bookingHash} from '../src/booking/fresha-booking-policy.js';
 const proposalId='fresha_proposal_'+'a'.repeat(40);
+for(const ambiguous of [false,true])test('post-save reference lookup refreshes the exact day and waits for new calendar evidence: '+ambiguous,async()=>{
+ let url='https://partners.fresha.com/calendar?date=2026-12-07&location_id=139805',reads=0,pauses=0;
+ const old=['calendar-event-booking-12345'],loc={first(){return this;},async waitFor(){},async evaluateAll(){reads++;return reads===1?old:[...old,'calendar-event-booking-67890',...(ambiguous?['calendar-event-booking-67891']:[])];}};
+ const page={async goto(value){url=value;},url:()=>url,getByRole(role,{name}){assert.equal(name,'Add');return loc;},locator:()=>loc};
+ const action=readCreationCandidate(page,{details:{date:'2026-12-19'},beforeIds:old},{pause:async()=>pauses++,attempts:3});
+ if(ambiguous)await assert.rejects(action,/creation_reference_requires_reconciliation/);else assert.equal(await action,'67890');
+ assert.equal(new URL(url).searchParams.get('date'),'2026-12-19');assert.equal(pauses,1);assert.equal(reads,2);
+});
 for(const restored of [false,true])test('availability transition timeout requires observed destination and reopens restored service selection: '+restored,async()=>{
  const clicks=[];let ready=false;const service={or(){return this;},first(){return this;},async waitFor(){if(!ready)throw Error('missing destination');}};
  const completed={async isVisible(){return restored;},async click(){clicks.push('services');}};
@@ -41,6 +49,19 @@ const q={proposalId,testOnly:true,action:'create',details:{date:'2026-12-04',tim
 test('provider preferred-staff label is allowed but wrong time, duration or staff is not',()=>{const re=appointmentSummaryPattern({time:'4:00 pm',durationMinutes:25,barber:'Hamood'});for(const s of ['4:00 pm • 25m • Hamood','4:00 pm • 25m • HamoodPreferred team member'])assert.match(s,re);for(const s of ['4:30 pm • 25m • Hamood','4:00 pm • 20m • Hamood','4:00 pm • 25m • Hamood other','14:00 pm • 25m • Hamood'])assert.doesNotMatch(s,re);});
 test('rendered panel row may contain nested preferred-team text without weakening exact time checks',()=>{const d={time:'4:00 pm',durationMinutes:25,barber:'Hamood'},text='Services\n25m total\nHaircut\n4:00 pm • 25m • Hamood\nPreferred team member\nEdit\nRemove';assert.equal(hasAppointmentSummary(text,d),true);assert.equal(hasAppointmentSummary(text,{...d,time:'4:30 pm'}),false);assert.equal(hasAppointmentSummary(text,{...d,barber:'Ham'}),false);assert.equal(hasAppointmentSummary(text.replace('4:00 pm','14:00 pm'),d),false);});
 async function cleanup(root){if(!resolve(root).startsWith(resolve(tmpdir()))||!root.includes('nova-booking-browser-'))throw Error('unsafe_test_cleanup');await rm(root,{recursive:true,force:true});}
+for(const known of [false,true])test('creation read-back uses one application page and still checks the exact card and creation audit: '+known,async()=>{
+ const root=await mkdtemp(join(tmpdir(),'nova-booking-browser-'));let pages=0,navigations=0,url='',writes=0;
+ const request={...q,details:{...q.details,durationMinutes:25}},detail='https://partners.fresha.com/calendar/drawer/view-appointment/87654?location_id=139805&focusedBookingId=67890';
+ const text={async waitFor(){},async isVisible(){return false;},async click(){}};
+ const dialog={filter(){return this;},async waitFor(){},getByText:()=>text,async innerText(){return 'Haircut\n4:00 pm • 25m • Hamood\nor leave empty for walk-ins';},getByRole(role){return role==='checkbox'?{async count(){return 0;}}:text;}};
+ const activity={getByText:()=>text,async innerText(){return 'Appointment created\n4 Dec 2026, 2:00 pm\nBooked by Hamood, reference ABCDEF12';}};
+ const cards={first(){return this;},async waitFor(){},async evaluateAll(){return ['calendar-event-booking-12345','calendar-event-booking-67890'];},async innerText(){return 'Walk-in Haircut';},async click(){url=detail;}};
+ const page={async bringToFront(){},setDefaultTimeout(){},async goto(value){navigations++;url=value;},url:()=>url,async close(){},locator:()=>cards,getByRole(role,{name}={}){if(name==='Save'){writes++;throw Error('must not save');}return role==='dialog'?dialog:role==='group'?activity:text;}};
+ try{await mkdir(join(root,'booking-journal'));await writeFile(join(root,'booking-journal',proposalId+'.json'),JSON.stringify({proposalId,attempted:true,details:request.details,submittedAt:'2026-12-04T14:00:00Z',beforeIds:['calendar-event-booking-12345'],...(known?{appointmentId:'67890',detailUrl:detail,reconciliation:{reference:'ABCDEF12'}}:{}),fingerprint:bookingHash({action:request.action,details:request.details})}));
+  const b=createFreshaBookingBrowser({root,context:{async newPage(){pages++;return page;}},verifyBusiness:async()=>true});const r=await b.run('booking_reconcile',request);
+  assert.equal(r.state,'booking_verified');assert.equal(r.appointmentId,'67890');assert.equal(r.bookingReference,'ABCDEF12');assert.equal(pages,1);assert.equal(navigations,1);assert.equal(writes,0);
+ }finally{await cleanup(root);}
+});
 test('pre-submit failure is blocked with stage evidence even if its snapshot also fails',async()=>{
  const root=await mkdtemp(join(tmpdir(),'nova-booking-browser-'));let saves=0,closed=false;
  const locator={first(){return this;},last(){return this;},async waitFor(){},async evaluateAll(){return ['calendar-event-booking-12345'];},async click(){const e=Error('locator.click timeout');e.name='TimeoutError';throw e;},async ariaSnapshot(){throw Error('snapshot timeout');}};
@@ -52,10 +73,10 @@ test('an uncertain journalled creation cannot submit again without an exact refe
  try{await mkdir(join(root,'booking-journal'));await writeFile(join(root,'booking-journal',proposalId+'.json'),JSON.stringify({proposalId,attempted:true,fingerprint:bookingHash({action:q.action,details:q.details,original:q.original})}));const browser=createFreshaBookingBrowser({root,context:{async newPage(){pages++;throw Error('must not open a new form');}},verifyBusiness:async()=>true});const r=await browser.run('booking_commit',q);assert.equal(r.state,'uncertain');assert.equal(r.reason,'creation_reference_requires_reconciliation');assert.equal(pages,0);}finally{await cleanup(root);}
 });
 
-test('journal-bound detail readback does not depend on the calendar Add control',async()=>{
- const root=await mkdtemp(join(tmpdir(),'nova-booking-browser-'));const request={...q,details:{...q.details,durationMinutes:25}};let current='',closed=false;
+test('cancelled journal-bound detail readback does not depend on the calendar Add control',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'nova-booking-browser-'));const request={...q,action:'cancel',details:{...q.details,durationMinutes:25}};let current='',closed=false;
  const url='https://partners.fresha.com/calendar/drawer/view-appointment/98765?location_id=139805&focusedBookingId=12345';
- const text={async waitFor(){},async isVisible(){return false;}};
+ const text={first(){return this;},async waitFor(){},async isVisible(){return false;}};
  const dialog={last(){return this;},filter(){return this;},async waitFor(){},getByText(){return text;},async innerText(){return 'Haircut\n4:00 pm • 25m • Hamood\nor leave empty for walk-ins';},getByRole(role){return role==='checkbox'?{async count(){return 0;}}:text;}};
  const page={async bringToFront(){},setDefaultTimeout(){},async goto(u){current=u;},url(){return current;},getByRole(role,{name}={}){assert.notEqual(name,'Add');assert.notEqual(name,'Save');return role==='dialog'?dialog:text;},async close(){closed=true;}};
  try{await mkdir(join(root,'booking-journal'));await writeFile(join(root,'booking-journal',proposalId+'.json'),JSON.stringify({proposalId,attempted:true,appointmentId:'12345',detailUrl:url,fingerprint:bookingHash({action:request.action,details:request.details,original:request.original})}));const browser=createFreshaBookingBrowser({root,context:{async newPage(){return page;}},verifyBusiness:async()=>true});const r=await browser.run('booking_reconcile',request);assert.equal(r.state,'booking_verified');assert.equal(r.appointmentId,'12345');assert.equal(current,url);assert.equal(closed,true);}finally{await cleanup(root);}
@@ -74,7 +95,7 @@ test('retained prepared page cannot authorize changed details and is closed on m
 test('empty deep-link recovery reads only the journalled calendar card and cannot accept another customer',async()=>{
  for(const wrongCustomer of [false,true]){
   const root=await mkdtemp(join(tmpdir(),'nova-booking-browser-'));let pages=0,cardClicks=0,writes=0;
-  const request={...q,details:{...q.details,durationMinutes:25}},url='https://partners.fresha.com/calendar/drawer/view-appointment/98765?location_id=139805&focusedBookingId=12345';
+  const request={...q,action:'reschedule',details:{...q.details,durationMinutes:25}},url='https://partners.fresha.com/calendar/drawer/view-appointment/98765?location_id=139805&focusedBookingId=12345';
   const context={async newPage(){const number=++pages;let current='';const text={async waitFor(){if(number===1)throw Object.assign(Error('empty drawer'),{name:'TimeoutError'});},async isVisible(){return false;}};
    const dialog={filter(){return this;},first(){return this;},async count(){return 0;},async waitFor(){},getByText(){return text;},async innerText(){return 'Haircut\n4:00 pm • 25m • Hamood\nor leave empty for walk-ins';},getByRole(role){return role==='checkbox'?{async count(){return 0;}}:text;},async ariaSnapshot(){return 'Close Drawer';}};
    return{async bringToFront(){},setDefaultTimeout(){},async goto(u){current=u;},url(){return current;},async close(){},getByRole(role,{name}={}){if(['Save','Apply','Cancel appointment'].includes(name))writes++;return role==='dialog'?dialog:text;},locator(selector){assert.equal(selector,'[id="calendar-event-booking-12345"]');return{async waitFor(){},async innerText(){return (wrongCustomer?'Another customer':'Walk-in')+' Haircut';},async click(){cardClicks++;current=url;}};}};
