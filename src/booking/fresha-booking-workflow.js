@@ -12,6 +12,7 @@ export function createFreshaBookingWorkflow({storage,ownerId,operations,ownerCus
   async function store(id,metadata){try{return await storage.createAutonomyTask({id,ownerId,projectId:PROJECT,title:'Sharp Cuts exact booking proposal',objective:'Customer confirmation and provider read-back required; no messages.',taskType:'fresha_proposal',maxSteps:1,maxRetries:0,metadata:{connectedExecution:SCOPE,...metadata}});}catch(e){const prior=await get(id);if(!scoped(prior)||hash(prior.metadata)!==hash({connectedExecution:SCOPE,...metadata}))throw e;return prior;}}
   async function patch(t,metadata){const r=await storage.updateAutonomyTask(t.id,ownerId,{status:'completed',metadata:{...t.metadata,...metadata}},t.stateVersion);if(!r)throw fail('booking_proposal_changed');return r;}
   const view=t=>({id:t.id,action:t.metadata.action,details:t.metadata.details,original:t.metadata.original||null,state:t.metadata.state,expiresAt:t.metadata.expiresAt,jobId:t.metadata.jobId||null,testOnly:t.metadata.testOnly===true,confirmationRequired:true});
+  async function authority(m,expiresAt=m.expiresAt){return{kind:'isolated_owner_test',expiresAt,confirmation:m.confirmation,...(m.action==='create'&&m.details.customer&&ownerCustomerTest?.notificationScope?{notificationScope:await ownerCustomerTest.notificationScope('suppress')}:{})};}
   async function recordCustomerReceipt(t){
     const receipt=t.metadata.receipt;if(!receipt?.customer||!ownerCustomerTest)return t;
     await ownerCustomerTest.recordReceipt(t.id,receipt);
@@ -21,6 +22,13 @@ export function createFreshaBookingWorkflow({storage,ownerId,operations,ownerCus
     if(receipt.cancelled&&ownerCustomerTest.notificationScope&&operations.notifications&&!t.metadata.restorationJobId){
       const job=await operations.notifications(await ownerCustomerTest.notificationScope('restore'),{requestId:t.id+':cancel-restore'});
       t=await patch(t,{restorationJobId:job.id});
+    }
+    if(receipt.cancelled&&t.metadata.restorationJobId&&(t.metadata.restorationRecoveryCount||0)<2){
+      const previous=await operations.result(t.metadata.restorationJobId);
+      if(previous.status==='blocked'&&clock()-Date.parse(previous.completedAt||previous.createdAt)>=30000){
+        const job=await operations.notifications(await ownerCustomerTest.notificationScope('restore'),{requestId:t.id+':cancel-restore:after:'+previous.id});
+        t=await patch(t,{restorationJobId:job.id,restorationRecoveryCount:(t.metadata.restorationRecoveryCount||0)+1});
+      }
     }
     return t;
   }
@@ -72,7 +80,7 @@ export function createFreshaBookingWorkflow({storage,ownerId,operations,ownerCus
       if(m.state==='verified')return this.review(proposalId,principal);
       if(m.state==='submitted'){
         // Repair the enqueue/receipt crash window without a new write identity.
-        const job=await operations.enqueueBooking({operation:'booking_commit',request:{proposalId:t.id,action:m.action,details:m.details,original:m.original,testOnly:true,authority:{kind:'isolated_owner_test',expiresAt:m.expiresAt,confirmation:m.confirmation}},requestId:t.id+':commit'},principal);
+        const job=await operations.enqueueBooking({operation:'booking_commit',request:{proposalId:t.id,action:m.action,details:m.details,original:m.original,testOnly:true,authority:await authority(m)},requestId:t.id+':commit'},principal);
         if(m.jobId!==job.id)t=await patch(t,{jobId:job.id});return this.review(proposalId,principal);
       }
       if(m.state!=='awaiting_confirmation'||Date.parse(m.expiresAt)<=clock())throw fail('fresh_provider_proposal_required');
@@ -83,13 +91,29 @@ export function createFreshaBookingWorkflow({storage,ownerId,operations,ownerCus
       // CAS fences concurrent confirmations. Deterministic job ID allows recovery
       // after a server crash between persisting consent and enqueueing the job.
       t=await patch(t,{state:'submitted',confirmation,confirmedAt:new Date(clock()).toISOString()});
-      const job=await operations.enqueueBooking({operation:'booking_commit',request:{proposalId:t.id,action:m.action,details:m.details,original:m.original,testOnly:true,authority:{kind:'isolated_owner_test',expiresAt:m.expiresAt,confirmation}},requestId:t.id+':commit'},principal);
+      const job=await operations.enqueueBooking({operation:'booking_commit',request:{proposalId:t.id,action:m.action,details:m.details,original:m.original,testOnly:true,authority:await authority({...m,confirmation})},requestId:t.id+':commit'},principal);
       t=await patch(t,{jobId:job.id});return view(t);
     },
     async reconcile(id,principal={kind:'owner_preview'}) {
       const t=await owned(id,principal);if(!['submitted','verified'].includes(t.metadata.state))throw fail('no_submitted_booking_to_reconcile');
       const job=await operations.enqueueBooking({operation:'booking_reconcile',request:{proposalId:t.id,action:t.metadata.action,details:t.metadata.details,original:t.metadata.original,testOnly:true},requestId:t.id+':reconcile:'+randomUUID()},principal);
       return view(await patch(t,{jobId:job.id}));
+    },
+    async advanceConfirmed(id,principal={kind:'owner_preview'}){
+      let t=await current(await owned(id,principal),principal),m=t.metadata;
+      if(m.state!=='submitted'||!m.confirmedAt||!m.jobId)return this.review(id,principal);
+      const job=await operations.result(m.jobId,principal);
+      if(['queued','running'].includes(job.status))return this.review(id,principal);
+      // One bounded recovery under the same recent exact consent. Any uncertain
+      // Save/Apply is read back first; only proven no-submission allows a retry.
+      if(clock()-Date.parse(m.confirmedAt)>15*60000)return this.review(id,principal);
+      if(job.operation==='booking_commit'&&job.status==='blocked'){
+        const read=await operations.enqueueBooking({operation:'booking_reconcile',request:{proposalId:t.id,action:m.action,details:m.details,original:m.original,testOnly:true},requestId:t.id+':auto-reconcile:'+job.id},principal);
+        await patch(t,{jobId:read.id});return this.review(id,principal);
+      }
+      if(job.operation==='booking_reconcile'&&job.result?.reason==='no_provider_submission_recorded'&&job.result.submissionRecorded===false&&(m.recoveryAttempt||0)<1){await this.recoverBeforeSubmission(id,principal);return this.review(id,principal);}
+      if(job.operation==='booking_prepare'&&job.id===m.recoveryPrepareJobId&&job.result?.state==='booking_prepared'){await this.recoverBeforeSubmission(id,principal);return this.review(id,principal);}
+      return this.review(id,principal);
     },
     async recoverBeforeSubmission(id,principal={kind:'owner_preview'}) {
       let t=await current(await owned(id,principal),principal),m=t.metadata;
@@ -112,7 +136,7 @@ export function createFreshaBookingWorkflow({storage,ownerId,operations,ownerCus
       // confirmation and exact proposal. Deterministic job + disk journal fence
       // duplicate calls and crashes. Availability is checked again before Save.
       if(!m.recoveryExpiresAt){t=await patch(t,{recoveryExpiresAt:new Date(clock()+600000).toISOString()});m=t.metadata;}
-      const commit=await operations.enqueueBooking({operation:'booking_commit',request:{proposalId:t.id,action:m.action,details:m.details,original:m.original,testOnly:true,authority:{kind:'isolated_owner_test',expiresAt:m.recoveryExpiresAt,confirmation:m.confirmation}},requestId:t.id+':confirmed-recovery:'+(m.recoveryAttempt||1)+':commit'},principal);
+      const commit=await operations.enqueueBooking({operation:'booking_commit',request:{proposalId:t.id,action:m.action,details:m.details,original:m.original,testOnly:true,authority:await authority(m,m.recoveryExpiresAt)},requestId:t.id+':confirmed-recovery:'+(m.recoveryAttempt||1)+':commit'},principal);
       return view(await patch(t,{jobId:commit.id,recoveryCommitJobId:commit.id}));
     },
     async confirmation(id,principal={kind:'owner_preview'}){const t=await current(await owned(id,principal),principal);return{...view(t),confirmation:hash({id:t.id,action:t.metadata.action,details:t.metadata.details})};},

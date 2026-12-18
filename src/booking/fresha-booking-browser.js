@@ -1,3 +1,5 @@
+import {prepareAppointmentDateTime,verifyAppointmentDate} from './fresha-appointment-date.js';
+import {ownerNotifications} from './fresha-owner-notifications.js';
 import {verifyFreshaAvailabilityDate} from './fresha-date-control.js';
 import {soleNewBookingId,verifyCreationAudit} from './fresha-creation-reconciliation.js';
 import {readFile,writeFile,rename,mkdir} from 'node:fs/promises';
@@ -64,13 +66,13 @@ export function createFreshaBookingBrowser({context,root,verifyBusiness,clock=Da
   for(let n=0;n<6;n++){card=card.locator('..');if(await card.getByRole('button').count()===1&&await card.getByRole('heading').count()===1){await card.getByRole('button').click({noWaitAfter:true});found=true;break;}}
   if(!found)throw Error('time_control_needs_inspection');stage=mark('time_continue');await continueToBookingSummary(p,dialog);stage=mark('save_control');
  }catch(error){try{const u=new URL(p.url());if(u.origin===ORIGIN){await writeFile(join(root,'booking-availability-failure.json'),JSON.stringify({at:new Date(clock()).toISOString(),stage,path:u.pathname,error:String(error.message).slice(0,1600)}),{mode:0o600});const dialogs=p.getByRole('dialog');const target=await dialogs.count()?dialogs.last():p.locator('body');await writeFile(join(root,'booking-availability-failure-controls.txt'),await target.ariaSnapshot({timeout:2000}),{mode:0o600});}}catch{}throw error;} }
- async function validateForm(p,d){origin(p);const dialog=p.getByRole('dialog').filter({hasText:d.service.trim()}).filter({has:p.getByRole('button',{name:/^(Options|Save)$/})});await dialog.waitFor();if(await dialog.getByText('Appointments have a new look',{exact:true}).isVisible())await dialog.getByRole('button',{name:'Dismiss',exact:true}).click();const text=await dialog.innerText();
+ async function validateForm(p,d){origin(p);const dialog=p.getByRole('dialog').filter({hasText:d.service.trim()}).filter({has:p.getByRole('button',{name:/^(Options|Save)$/})});await dialog.waitFor();if(await dialog.getByText('Appointments have a new look',{exact:true}).isVisible())await dialog.getByRole('button',{name:'Dismiss',exact:true}).click({noWaitAfter:true});const text=await dialog.innerText();
   if(!text.includes(d.service.trim())||!text.includes(d.barber)||!text.includes(`${d.durationMinutes}m`))throw Error('booking_form_mismatch');
   if(d.customer){
    if(!text.includes(d.customer.email)||!text.split('\n').some(line=>line.trim()===d.customer.name))throw Error('customer_form_binding_mismatch');
    if(new URL(p.url()).pathname.includes('new-appointment')&&new URL(p.url()).searchParams.get('appt_customerId')!==d.customer.id)throw Error('customer_form_binding_mismatch');
   }else if(!/or leave empty for walk-ins/i.test(text))throw Error('booking_form_mismatch');
-  if(!hasAppointmentSummary(text,d))throw Error('booking_summary_mismatch');
+  if(!hasAppointmentSummary(text,d))throw Error('booking_summary_mismatch');await verifyAppointmentDate(p,d.date);
   if(conflict(text))throw Error('slot_conflict_original_unchanged');
   if(await dialog.getByRole('checkbox').count())throw Error('notification_controls_require_inspection');
   return dialog;
@@ -84,8 +86,8 @@ export function createFreshaBookingBrowser({context,root,verifyBusiness,clock=Da
    stage=mark('detail_navigation');
    if(cancelled&&!detailUrl)throw Error('cancelled_detail_reference_missing');
    if(detailUrl){const u=new URL(detailUrl);if(u.origin!==ORIGIN||u.searchParams.get('focusedBookingId')!==expected.appointmentId||u.searchParams.get('location_id')!==LOCATION||!u.pathname.includes('/view-appointment/'))throw Error('appointment_url_binding_invalid');await p.goto(detailUrl,{waitUntil:'domcontentloaded'});}
-   else{const card=p.locator(`[id="calendar-event-booking-${expected.appointmentId}"]`);await card.waitFor({timeout:30000});const text=await card.innerText();if(!text.includes(expected.customer?.name||'Walk-in')||!text.includes(expected.service.trim()))throw Error('appointment_customer_or_service_mismatch');await card.click();}
-   stage=mark('detail_loaded');const d=p.getByRole('dialog').filter({hasText:expected.service.trim()}).filter({has:p.getByRole('button',{name:'Options',exact:true})});await d.getByRole('button',{name:'Options',exact:true}).waitFor({timeout:60000});if(!hasAppointmentSummary(await d.innerText(),expected))throw Error('booking_summary_mismatch');
+   else{const card=p.locator(`[id="calendar-event-booking-${expected.appointmentId}"]`);await card.waitFor({timeout:30000});const text=await card.innerText();if(!text.includes(expected.customer?.name||'Walk-in')||!text.includes(expected.service.trim()))throw Error('appointment_customer_or_service_mismatch');await card.click({noWaitAfter:true});}
+   stage=mark('detail_loaded');const d=p.getByRole('dialog').filter({hasText:expected.service.trim()}).filter({has:p.getByRole('button',{name:'Options',exact:true})});await d.getByRole('button',{name:'Options',exact:true}).waitFor({timeout:60000});if(!hasAppointmentSummary(await d.innerText(),expected))throw Error('booking_summary_mismatch');await verifyAppointmentDate(p,expected.date);
    const u=origin(p);if(u.searchParams.get('focusedBookingId')!==expected.appointmentId||!u.pathname.includes('/view-appointment/'))throw Error('appointment_url_binding_invalid');
    if(cancelled){await d.getByText('Cancelled',{exact:true}).first().waitFor();if(expected.customer){await d.getByRole('button',{name:expected.customer.email,exact:true}).waitFor();}else await d.getByText('Walk in',{exact:true}).waitFor();}
    else await validateForm(p,expected);
@@ -106,14 +108,14 @@ export function createFreshaBookingBrowser({context,root,verifyBusiness,clock=Da
   // Exact service, staff, time, walk-in state and URL binding are checked first.
   // Then require the provider's creation audit for this account and Save minute.
   const found=await details({...j.details,appointmentId:id},{existingPage});
-  try{await found.p.getByRole('button',{name:'Options',exact:true}).click();await found.p.getByRole('menuitem',{name:'View appointment activity',exact:true}).click();const activity=found.p.getByRole('group',{name:'Appointment activity',exact:true});await activity.getByText('Appointment created',{exact:true}).waitFor();const audit=verifyCreationAudit(await activity.innerText(),j.submittedAt);j={...j,appointmentId:id,detailUrl:found.detailUrl,reconciliation:{...audit,source:'Fresha appointment activity',verifiedAt:new Date(clock()).toISOString()}};await save(j.proposalId,j);return j;}finally{if(!existingPage)await found.p.close();}
+  try{await found.p.getByRole('button',{name:'Options',exact:true}).click({noWaitAfter:true});await found.p.getByRole('menuitem',{name:'View appointment activity',exact:true}).click({noWaitAfter:true});const activity=found.p.getByRole('group',{name:'Appointment activity',exact:true});await activity.getByText('Appointment created',{exact:true}).waitFor();const audit=verifyCreationAudit(await activity.innerText(),j.submittedAt);j={...j,appointmentId:id,detailUrl:found.detailUrl,reconciliation:{...audit,source:'Fresha appointment activity',verifiedAt:new Date(clock()).toISOString()}};await save(j.proposalId,j);return j;}finally{if(!existingPage)await found.p.close();}
  }
  async function verified(q,j,existingPage=null){
   j=await identify(j,existingPage);const expected={...q.details,appointmentId:j.appointmentId};
   let result;
   try{result=await details(expected,{cancelled:q.action==='cancel',detailUrl:j.detailUrl,existingPage});}
   catch(error){
-   if(error.message!=='booking_summary_mismatch'||q.action!=='reschedule'||q.original?.appointmentId!==j.appointmentId)throw error;
+   if(!['booking_summary_mismatch','booking_date_mismatch'].includes(error.message)||q.action!=='reschedule'||q.original?.appointmentId!==j.appointmentId)throw error;
    // A failed move is not a successful reschedule. Positively read the original
    // exact booking, retaining the attempted journal and requiring new consent.
    const original=await details(q.original,{detailUrl:j.detailUrl});
@@ -121,8 +123,14 @@ export function createFreshaBookingBrowser({context,root,verifyBusiness,clock=Da
    finally{await original.p.close();}
    return{state:'booking_unchanged',proposalId:q.proposalId,action:q.action,appointmentId:j.appointmentId,originalReceipt:{...q.original,observedAt:new Date(clock()).toISOString()},reason:'original_booking_unchanged'};
   }
+  let bookingReference=j.reconciliation?.reference||j.receipt?.bookingReference||q.original?.bookingReference||null;
+  if(!bookingReference&&q.details.customer){
+   await result.p.getByRole('button',{name:'Options',exact:true}).click({noWaitAfter:true});await result.p.getByRole('menuitem',{name:'View appointment activity',exact:true}).click({noWaitAfter:true});
+   const activity=result.p.getByRole('group',{name:'Appointment activity',exact:true});await activity.getByText('Appointment created',{exact:true}).waitFor();
+   const audit=verifyCreationAudit(await activity.innerText(),j.submittedAt);bookingReference=audit.reference;j={...j,reconciliation:{...audit,source:'Fresha appointment activity',verifiedAt:new Date(clock()).toISOString()}};
+  }
   await result.p.close();
-  const receipt={state:'booking_verified',proposalId:q.proposalId,action:q.action,...q.details,appointmentId:j.appointmentId,cancelled:q.action==='cancel',walkIn:!q.details.customer,customerRef:q.details.customer?.id||null,customerCreated:false,notificationSafety:j.notificationSafety||null,notifications:q.details.customer?'provider_settings':false,observedAt:new Date(clock()).toISOString()};
+  const receipt={state:'booking_verified',proposalId:q.proposalId,action:q.action,...q.details,appointmentId:j.appointmentId,bookingReference,cancelled:q.action==='cancel',walkIn:!q.details.customer,customerRef:q.details.customer?.id||null,customerCreated:false,notificationSafety:j.notificationSafety||null,notifications:q.details.customer?'provider_settings':false,observedAt:new Date(clock()).toISOString()};
   await save(q.proposalId,{...j,detailUrl:result.detailUrl,receipt});return receipt;
  }
  return{async run(operation,q){let p,j,notificationSafety;timing=telemetry?.begin(operation);stage=mark('business');try{
@@ -134,7 +142,8 @@ export function createFreshaBookingBrowser({context,root,verifyBusiness,clock=Da
   if(operation==='booking_reconcile'){if(!j?.attempted)throw Error('no_provider_submission_recorded');return await verified(q,j);}
   if(operation==='booking_commit'&&j?.attempted)return await verified(q,j);
   if(operation==='booking_commit'&&(q.authority?.kind!=='isolated_owner_test'||Date.parse(q.authority.expiresAt)<=clock()))throw Error('booking_authority_expired');
-  if(operation==='booking_commit'&&q.details.customer){stage=mark('notification_preflight');notificationSafety=await verifyEmailOnlyNotifications(context,q.details.customer,clock);}
+  if(operation==='booking_commit'&&q.details.customer){stage=mark('notification_preflight');if(q.action==='create'&&q.authority.notificationScope){const scope=q.authority.notificationScope;if(scope.customer?.id!==q.details.customer.id||scope.testRunId!==(q.details.customer.testRunId||'legacy')||scope.action!=='suppress')throw Error('notification_scope_binding_mismatch');await ownerNotifications(context,root,scope,clock);}
+   notificationSafety=await verifyEmailOnlyNotifications(context,q.details.customer,clock);}
   if(q.action!=='cancel'&&Date.parse(q.details.start)<clock()+60000)throw Error('booking_time_passed');
   if(q.action==='create'){
    // Reuse only the exact, recent unsaved form that Fresha already prepared.
@@ -157,7 +166,7 @@ export function createFreshaBookingBrowser({context,root,verifyBusiness,clock=Da
     return{state:'booking_prepared',proposalId:q.proposalId,action:q.action,...q.details,walkIn:!q.details.customer,customerRef:q.details.customer?.id||null,notifications:q.details.customer?'provider_settings':false,customerCreated:false};
    }
    j={proposalId:q.proposalId,fingerprint,notificationSafety,details:q.details,beforeIds,attempted:true,submittedAt:new Date(clock()).toISOString()};await save(q.proposalId,j);
-   stage=mark('submission');await d.getByRole('button',{name:'Save',exact:true}).click();await p.waitForURL(u=>!u.pathname.includes('new-appointment'),{timeout:20000}).catch(()=>{});
+   stage=mark('submission');await d.getByRole('button',{name:'Save',exact:true}).click({noWaitAfter:true});await p.waitForURL(u=>!u.pathname.includes('new-appointment'),{timeout:20000}).catch(()=>{});
    // The URL is accepted only when it binds an exact booking, never an appointment-group ID.
    const id=new URL(p.url()).searchParams.get('focusedBookingId');if(/^[0-9]{4,20}$/.test(id||'')&&!beforeIds.includes('calendar-event-booking-'+id)){j={...j,appointmentId:id};await save(q.proposalId,j);}
    stage=mark('readback');return await verified(q,j,p);
@@ -181,7 +190,7 @@ export function createFreshaBookingBrowser({context,root,verifyBusiness,clock=Da
    if(q.action==='cancel'&&q.details.customer){
     // Inspect the exact confirmation without submitting. Customer dialogs may
     // differ from walk-ins; keep their contents on the private profile volume.
-    await p.getByRole('button',{name:'Options',exact:true}).click();await p.getByRole('menuitem',{name:'Cancel',exact:true}).click();
+    await p.getByRole('button',{name:'Options',exact:true}).click({noWaitAfter:true});await p.getByRole('menuitem',{name:'Cancel',exact:true}).click({noWaitAfter:true});
     const review=p.getByRole('dialog',{name:'Are you sure you want to cancel?',exact:true});await review.getByText('No fee will be charged',{exact:true}).waitFor();
     await writeFile(join(root,'booking-cancel-review-controls.txt'),await review.ariaSnapshot(),{mode:0o600});
    }else{retain(q.proposalId,fingerprint,p);p=null;}
@@ -189,28 +198,18 @@ export function createFreshaBookingBrowser({context,root,verifyBusiness,clock=Da
   }
   j={proposalId:q.proposalId,fingerprint,notificationSafety,details:q.details,appointmentId:original.appointmentId,detailUrl:loaded.detailUrl,attempted:true,submittedAt:new Date(clock()).toISOString()};
   if(q.action==='reschedule'){
-   // Same-day time changes are the verified provider route. Cross-day form
-   // controls require inspection rather than guessing a date-picker selector.
-   if(q.details.date!==original.date||q.details.barber!==original.barber)throw Error('cross_day_or_barber_form_requires_verification');
-   stage=mark('service_time_editor');await p.getByRole('button',{name:original.service,exact:true}).click();
-   const time=p.getByLabel('Start time',{exact:true});await time.click();
-   const option=p.getByRole('option',{name:q.details.time.replace(/\s/g,''),exact:true});
-   await option.waitFor();if(await option.count()!==1)throw Error('time_option_ambiguous');await option.click();await time.getByText(q.details.time.replace(/\s/g,''),{exact:true}).waitFor();
-   if((await time.innerText()).replace(/\s/g,'')!==q.details.time.replace(/\s/g,''))throw Error('edited_time_mismatch');
-   const editor=p.getByRole('dialog').last();const editorText=await editor.innerText();
-   if(conflict(editorText)||await editor.getByRole('checkbox').count())throw Error('edited_form_requires_inspection');
-   // Apply can itself persist a service edit. Journal BEFORE it, just as for Save.
-   // An uncertain Apply is reconciled, never clicked again automatically.
-   stage=mark('reschedule_apply');await save(q.proposalId,j);const apply=p.getByRole('button',{name:'Apply',exact:true});await apply.click();await apply.waitFor({state:'hidden'});
+   stage=mark('date_time_editor');const apply=await prepareAppointmentDateTime(p,original,q.details);
+   // Apply can persist the change. Journal first; never repeat an uncertain Apply.
+   stage=mark('reschedule_apply');await save(q.proposalId,j);await apply.click({noWaitAfter:true});await apply.waitFor({state:'hidden'});
    stage=mark('reschedule_form');await validateForm(p,q.details);
    const saveButton=p.getByRole('button',{name:'Save',exact:true});
-   if(await saveButton.isVisible()){stage=mark('reschedule_save');await saveButton.click();await saveButton.waitFor({state:'hidden'});}
+   if(await saveButton.isVisible()){stage=mark('reschedule_save');await saveButton.click({noWaitAfter:true});await saveButton.waitFor({state:'hidden'});}
   }else{
    stage=mark('cancel_confirmation');
-   await p.getByRole('button',{name:'Options',exact:true}).click();await p.getByRole('menuitem',{name:'Cancel',exact:true}).click();const d=p.getByRole('dialog',{name:'Are you sure you want to cancel?',exact:true});await d.getByText('No fee will be charged',{exact:true}).waitFor();
+   await p.getByRole('button',{name:'Options',exact:true}).click({noWaitAfter:true});await p.getByRole('menuitem',{name:'Cancel',exact:true}).click({noWaitAfter:true});const d=p.getByRole('dialog',{name:'Are you sure you want to cancel?',exact:true});await d.getByText('No fee will be charged',{exact:true}).waitFor();
    await verifyCancellationControls(d,{customer:!!q.details.customer});
    await writeFile(join(root,'booking-cancel-final-controls.txt'),await d.ariaSnapshot(),{mode:0o600});
-   await save(q.proposalId,j);await d.getByRole('button',{name:'Cancel appointment',exact:true}).click();await d.getByRole('button',{name:'Cancel appointment',exact:true}).waitFor({state:'hidden'});
+   await save(q.proposalId,j);await d.getByRole('button',{name:'Cancel appointment',exact:true}).click({noWaitAfter:true});await d.getByRole('button',{name:'Cancel appointment',exact:true}).waitFor({state:'hidden'});
   }
   stage=mark('readback');return await verified(q,j,p);
  }catch(e){const persisted=q?.proposalId?await load(q.proposalId).catch(()=>null):null;await writeFile(join(root,'booking-failure.json'),JSON.stringify({at:new Date(clock()).toISOString(),proposalId:q?.proposalId,operation,stage,submissionRecorded:persisted?.attempted===true,appointmentId:persisted?.appointmentId||null,error:e.name==='TimeoutError'?'timeout':'provider_control',browserOperation:/(?:page|locator)\.[A-Za-z]+/.exec(e.message||'')?.[0]||null}),{mode:0o600}).catch(()=>{});try{if(p&&persisted?.attempted&&stage==='reschedule_save'){origin(p);await writeFile(join(root,'booking-save-failure-controls.txt'),await p.getByRole('dialog').last().ariaSnapshot({timeout:2000}),{mode:0o600});}if(p&&!persisted?.attempted&&origin(p).pathname.includes('new-appointment'))await writeFile(join(root,'booking-failure-controls.txt'),await p.getByRole('dialog').last().ariaSnapshot({timeout:2000}),{mode:0o600});}catch{}return{state:persisted?.attempted?'uncertain':'blocked',proposalId:q?.proposalId,reason:/^[a-z_]{1,80}$/.test(e.message)?e.message:'provider_'+stage+'_needs_inspection',submissionRecorded:persisted?.attempted===true};}finally{await p?.close().catch(()=>{});timing?.end();}}};

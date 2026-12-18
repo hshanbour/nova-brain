@@ -18,7 +18,7 @@ export function createOwnerBookingOutcomeNotifier({storage,ownerId,binding,workf
   if(p.state!=='verified'||!r||r.customerRef!==g.customer.id||(r.customer?.testRunId||null)!==(g.testRunId||null)||r.appointmentId!==g.appointmentId)return{worked:false};
   const id='owner_wa_booking_outcome_'+H(source.id+':'+p.id),existing=await storage.getAutonomyTask(id,ownerId);
   if(existing)return{worked:false,outcome:existing.metadata};
-  const text=`${r.cancelled?'Your cancellation is confirmed':'Your appointment is confirmed'} — ${r.service.trim()} with ${r.barber}, ${r.date} at ${r.time}. Reference: ${r.appointmentId}.`;
+  const text=`${r.cancelled?'Your cancellation is confirmed':'Your appointment is confirmed'} — ${r.service.trim()} with ${r.barber}, ${r.date} at ${r.time}. Reference: ${r.bookingReference||r.appointmentId}.`;
   let t;try{t=await storage.createAutonomyTask({id,ownerId,projectId:'sharp-cuts-web',title:'Owner test verified booking update',objective:'One receipt-bound update; no historical queue.',taskType:'owner_whatsapp_booking_outcome',maxRetries:0,maxSteps:1,metadata:{state:'sending',sourceRef:source.metadata.recordRef,proposalId:p.id,appointmentId:r.appointmentId,body:text,claimedAt:new Date(clock()).toISOString()}});}catch(e){if(await storage.getAutonomyTask(id,ownerId))return{worked:false};throw e;}
   const fresh=await binding.review();if(fresh.whatsapp!==g.whatsapp||fresh.testRunId!==g.testRunId||fresh.whatsappClosedAt||Date.parse(fresh.whatsappExpiresAt)<=clock()){await save(t,{state:'blocked',reason:'test_authority_changed'});return{worked:false};}
   const s=config.sharpCutsWhatsApp;if(!s.configured||s.provider!=='gupshup_coexistence'){await save(t,{state:'blocked',reason:'provider_unavailable'});return{worked:false};}

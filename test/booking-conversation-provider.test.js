@@ -26,6 +26,14 @@ test('customer clock formatting preserves noon, midnight and minutes and rejects
  for(const input of ['12','13 pm','24:00','12:99 pm','12 or 1 pm'])assert.throws(()=>bookingTimeLabel(input),{code:'invalid_booking_time'});
 });
 
+test('different-day request checks real slots for the same booking without silently retaining its old time',async()=>{
+ const queued=[];const receipt={service:'Haircut',barber:'Hamood',date:'2026-12-19',time:'11:00 am',appointmentId:'123456',cancelled:false};
+ const storage={async getActivity(){return null;},async ensureConversation(x){return x;},async listMessages(){return[];},async appendMessage(){},async appendActivity(){}};
+ const conversation=createBookingConversation({storage,ownerId:'owner',clock:()=>Date.parse('2026-12-18T17:00Z'),modelProvider:{async generate(){return{message:JSON.stringify({...receipt,date:'2026-12-20',reply:'Checking',intent:'create',clearFields:[]})};}},bookingWorkflow:{async review(){return{id:'same-booking',state:'verified',receipt,details:receipt};},async prepare(){throw Error('must_check_availability_first');}},operations:{async status(){return{catalogue:{services:[{name:'Haircut'}],staff:['Hamood','Other']},jobs:[]};},async request(q){queued.push(q);return{id:'read-'+queued.length};}}});
+ const r=await conversation.turn({message:'Move it to 20th Dec',proposalId:'same-booking',testOnly:true,ownerCustomerTest:true,requestId:'move-date-natural'});
+ assert.equal(r.availabilityCriteria.action,'reschedule');assert.equal(r.availabilityCriteria.previousProposalId,'same-booking');assert.equal(r.availabilityCriteria.date,'2026-12-20');assert.equal(r.availabilityCriteria.time,'');assert.equal(r.availabilityCriteria.barber,'Hamood');assert.equal(queued.length,2);
+});
+
 test('unverified channel and cross-contact history are denied before reading storage or invoking model',async()=>{
  const blocked=new Proxy({},{get(){throw Error('private_dependency_touched');}});
  const service=createBookingConversation({storage:blocked,modelProvider:blocked,operations:blocked,ownerId:'owner'});
