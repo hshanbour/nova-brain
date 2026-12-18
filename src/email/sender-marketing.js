@@ -1,4 +1,5 @@
 import {createHash} from "node:crypto";
+import {createCampaignAcceptanceTransport} from './campaign-acceptance.js';
 import {createOwnerCampaignTransport} from './owner-campaign-transport.js';
 import {SENDER_FREE_BRANDING,SENDER_FREE_BRANDING_CURRENT} from "./sender-free-branding.js";
 import {mailboxProviderCounts} from './sharp-cuts-launch-evidence.js';
@@ -71,11 +72,12 @@ function safeProviderError(status){
 export function createSenderMarketingClient({config,fetchImpl=globalThis.fetch,timeoutMs=10_000,groupBinding=null}={}){
   if(!config?.configured)throw new TypeError("Configured Sharp Cuts Sender.net credentials are required.");
   if(typeof fetchImpl!=="function")throw new TypeError("fetchImpl is required.");
-  const request=async(path,{method="GET",body,signal,idempotencyKey,diagnostic=false}={})=>{
+  const request=async(path,{method="GET",body,signal,idempotencyKey,diagnostic=false,ownerAcceptance=false}={})=>{
     const allowed = method==="GET"
       ? /^\/(?:groups(?:\?limit=1|\/bo0ppz\/subscribers)?|subscribers\?page=[1-9][0-9]{0,2}(?:&limit=100)?|campaigns(?:\/[A-Za-z0-9_-]{2,80}(?:\/(?:emails-sent|errors))?)?)$/.test(path)
       : method==="POST" && /^\/(?:groups|subscribers(?:\/groups\/[A-Za-z0-9_-]{2,80})?|campaigns(?:\/31jLLn\/send)?|message\/send)$/.test(path);
-    if(!allowed)throw new Error("Sender.net endpoint is not allowlisted.");
+    const ownerSend = ownerAcceptance===true && method==="POST" && /^\/campaigns\/[A-Za-z0-9]{2,30}\/send$/.test(path) && path!=="/campaigns/J6P5lD/send";
+    if(!allowed&&!ownerSend)throw new Error("Sender.net endpoint is not allowlisted.");
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeoutMs);
     const combined=signal?AbortSignal.any([signal,controller.signal]):controller.signal;
     try{
@@ -124,6 +126,7 @@ export function createSenderMarketingClient({config,fetchImpl=globalThis.fetch,t
   };
   return Object.freeze({
     ...createOwnerCampaignTransport(request),
+    ...createCampaignAcceptanceTransport(request),
     async inspectTestTransport(){
       try{return {checkedAt:new Date().toISOString(),endpoint:'GET /v2/groups?limit=1',...await request('/groups?limit=1',{diagnostic:true}),writes:0};}
       catch(error){return {checkedAt:new Date().toISOString(),endpoint:'GET /v2/groups?limit=1',...error.transport,providerResponse:error.providerResponse||null,code:error.code,writes:0};}
@@ -264,7 +267,7 @@ export function createSenderMarketingClient({config,fetchImpl=globalThis.fetch,t
     },
     async sendShopTestReply({recipient,subject,html,text},{authority}={}){
       if(!['hamodehshanbour@yahoo.com','hamodehshanbour@outlook.com'].includes(recipient)||authority?.operation!=='owner_shop_email_reply'||authority.projectId!=='sharp-cuts-web'||authority.recipient!==recipient||!authority.inboundId||authority.contentHash!==digest(html)||!/^owner_shop_reply_[a-f0-9]{64}$/.test(authority.idempotencyKey||''))throw Object.assign(Error('Exact owner shop reply authority required.'),{code:'sender_shop_reply_authority_required'});
-      const response=await request('/message/send',{method:'POST',idempotencyKey:authority.idempotencyKey,body:{from:{email:config.fromEmail,name:'Sharp Cuts'},to:{email:recipient},subject,text,html,headers:{charset:'utf-8'}}});
+      const response=await request('/message/send',{method:'POST',idempotencyKey:authority.idempotencyKey,body:{from:{email:config.fromEmail,name:'Sharp Cuts'},to:{email:recipient},subject,text,html,headers:{charset:'utf-8','Reply-To':'info@sharpcuts.uk'}}});
       if(response?.success!==true||typeof response.emailId!=='string')throw safeProviderError(502);
       return{accepted:true,status:'submitted',provider:'Sender.net',messageId:response.emailId,recipient,replyAddress:config.fromEmail,subscriberUploads:0};
     },
