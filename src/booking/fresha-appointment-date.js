@@ -26,8 +26,16 @@ export async function prepareAppointmentDateTime(page,original,target){
  const day=editor.locator(`button[data-qa="edit-date-and-time-calendar-day-${target.date}"]`);await day.waitFor();
  if(await day.count()!==1||!await day.isEnabled()||await day.getAttribute('aria-disabled')==='true')throw Error('target_date_unavailable');
  await day.click({noWaitAfter:true});
- const time=editor.getByLabel('Start time',{exact:true});await time.click({noWaitAfter:true});
- const label=new RegExp('^'+target.time.replace(' ','\\s*')+'$','i');const option=page.getByRole('option',{name:label});await option.waitFor();if(await option.count()!==1)throw Error('time_option_ambiguous');await option.click({noWaitAfter:true});
+ const time=editor.getByLabel('Start time',{exact:true});
+ const normal=s=>s.replace(/\s/g,'').toLowerCase();
+ if(normal(await time.innerText())!==normal(target.time)){
+  const label=new RegExp('^'+target.time.replace(' ','\\s*')+'$','i');
+  // Fresha exposes irregular available times as exact Suggested times buttons;
+  // its dropdown does not necessarily contain every such time. Never round.
+  const suggested=editor.getByRole('button',{name:label});
+  if(await suggested.count()===1&&await suggested.isVisible())await suggested.click({noWaitAfter:true});
+  else{await time.click({noWaitAfter:true});const option=page.getByRole('option',{name:label});await option.waitFor();if(await option.count()!==1)throw Error('time_option_ambiguous');await option.click({noWaitAfter:true});}
+ }
  if((await time.innerText()).replace(/\s/g,'').toLowerCase()!==target.time.replace(/\s/g,''))throw Error('edited_time_mismatch');
  if(/conflict|not available|overlap|double.book/i.test(await editor.innerText()))throw Error('edited_slot_conflict');
  if(await editor.getByRole('checkbox').count())throw Error('edited_notification_controls_require_inspection');

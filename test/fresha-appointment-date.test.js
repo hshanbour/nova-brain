@@ -10,3 +10,14 @@ for(const blocked of[false,true])test('date editor selects a full ISO date and e
  if(blocked)await assert.rejects(()=>prepareAppointmentDateTime(page,original,target),/target_date_unavailable/);else assert.ok(await prepareAppointmentDateTime(page,original,target));
  assert.equal(selected,'button[data-qa="edit-date-and-time-calendar-day-2026-12-21"]');assert.ok(!clicks.includes('Apply'));if(blocked)assert.ok(!clicks.includes('day'));
 });
+for(const mode of ['suggested','dropdown','unchanged'])test('exact time uses observed suggestions or dropdown without rounding: '+mode,async()=>{
+ const clicks=[];let value=mode==='unchanged'?'5:50 pm':'6:00 pm';
+ const time={async innerText(){return value;},async click(){clicks.push('dropdown');}};
+ const target={async count(){return mode==='suggested'?1:0;},async isVisible(){return mode==='suggested';},async click(){value='5:50 pm';clicks.push('suggested');}};
+ const option={async waitFor(){},async count(){return 1;},async click(){value='5:50 pm';clicks.push('option');}};
+ const control={async waitFor(){},async isVisible(){return true;},async count(){return 1;},async isEnabled(){return true;},async getAttribute(){return null;},async click(){},getByRole(){return this;}};
+ const editor={...control,locator(){return control;},getByLabel(){return time;},async innerText(){return 'Edit date and time';},getByRole(role,{name}={}){if(role==='checkbox')return{async count(){return 0;}};return name instanceof RegExp?target:control;}};
+ const page={getByRole(role){return role==='group'?editor:role==='option'?option:control;}};
+ await prepareAppointmentDateTime(page,{date:'2026-12-18',barber:'Hamood'},{date:'2026-12-19',barber:'Hamood',time:'5:50 pm'});
+ assert.deepEqual(clicks,mode==='suggested'?['suggested']:mode==='dropdown'?['dropdown','option']:[]);
+});
