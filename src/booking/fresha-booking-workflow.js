@@ -85,21 +85,22 @@ export function createFreshaBookingWorkflow({storage,ownerId,operations,ownerCus
       let t=await current(await owned(id,principal),principal),m=t.metadata;
       if(bookingPrincipal(principal)!=='owner_preview'||m.state!=='submitted'||!m.confirmedAt||m.confirmation!==hash({id:t.id,action:m.action,details:m.details}))throw fail('confirmed_booking_recovery_required');
       if(m.details.customer){await ownerCustomerTest.assertActive(m.details.customer);await ownerCustomerTest.assertAllowed(m.details,m.action);}
-      if(m.recoveryCommitJobId)return this.review(id,principal);
+      if(m.recoveryCommitJobId&&m.jobId===m.recoveryCommitJobId)return this.review(id,principal);
       const job=await operations.result(m.jobId,principal);
-      if(!m.recoveryPrepareJobId){
+      if(!m.recoveryPrepareJobId||job.operation==='booking_reconcile'){
         // Only a fresh, authenticated worker reconciliation can establish that
         // Save/Apply was never attempted. An uncertain write never gets here.
         if(job.operation!=='booking_reconcile'||job.result?.reason!=='no_provider_submission_recorded'||job.result.submissionRecorded!==false)throw fail('no_submission_reconciliation_required');
-        const read=await operations.enqueueBooking({operation:'booking_prepare',request:{proposalId:t.id,action:m.action,details:m.details,original:m.original,testOnly:true},requestId:t.id+':confirmed-recovery:prepare'},principal);
-        return view(await patch(t,{recoveryReconcileJobId:job.id,recoveryPrepareJobId:read.id,jobId:read.id}));
+        const attempt=m.recoveryCommitJobId?(m.recoveryAttempt||1)+1:1;if(attempt>2)throw fail('booking_recovery_limit_reached');
+        const read=await operations.enqueueBooking({operation:'booking_prepare',request:{proposalId:t.id,action:m.action,details:m.details,original:m.original,testOnly:true},requestId:t.id+':confirmed-recovery:'+attempt+':prepare'},principal);
+        return view(await patch(t,{recoveryAttempt:attempt,recoveryHistory:m.recoveryCommitJobId?[...(m.recoveryHistory||[]),{commitJobId:m.recoveryCommitJobId,reconcileJobId:job.id}]:m.recoveryHistory||[],recoveryReconcileJobId:job.id,recoveryPrepareJobId:read.id,recoveryCommitJobId:null,recoveryExpiresAt:null,jobId:read.id}));
       }
       if(job.id!==m.recoveryPrepareJobId||job.result?.state!=='booking_prepared'||Date.parse(job.completedAt)+600000<=clock())throw fail('fresh_recovery_preparation_required');
       // Persist the renewed execution lease once; keep the customer's original
       // confirmation and exact proposal. Deterministic job + disk journal fence
       // duplicate calls and crashes. Availability is checked again before Save.
       if(!m.recoveryExpiresAt){t=await patch(t,{recoveryExpiresAt:new Date(clock()+600000).toISOString()});m=t.metadata;}
-      const commit=await operations.enqueueBooking({operation:'booking_commit',request:{proposalId:t.id,action:m.action,details:m.details,original:m.original,testOnly:true,authority:{kind:'isolated_owner_test',expiresAt:m.recoveryExpiresAt,confirmation:m.confirmation}},requestId:t.id+':confirmed-recovery:commit'},principal);
+      const commit=await operations.enqueueBooking({operation:'booking_commit',request:{proposalId:t.id,action:m.action,details:m.details,original:m.original,testOnly:true,authority:{kind:'isolated_owner_test',expiresAt:m.recoveryExpiresAt,confirmation:m.confirmation}},requestId:t.id+':confirmed-recovery:'+(m.recoveryAttempt||1)+':commit'},principal);
       return view(await patch(t,{jobId:commit.id,recoveryCommitJobId:commit.id}));
     },
     async confirmation(id,principal={kind:'owner_preview'}){const t=await current(await owned(id,principal),principal);return{...view(t),confirmation:hash({id:t.id,action:t.metadata.action,details:t.metadata.details})};},

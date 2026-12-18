@@ -12,6 +12,13 @@ export async function waitForCustomerCalendar(page,customerId){
  await page.waitForURL(u=>u.origin===ORIGIN&&u.pathname==='/calendar/pick-from-calendar'&&u.searchParams.get('location_id')===LOCATION&&u.searchParams.get('appt_customerId')===customerId,{timeout:30000});
  if(origin(page).searchParams.get('appt_customerId')!==customerId)throw Error('customer_form_binding_mismatch');
 }
+export async function continueToBookingSummary(page,dialog){
+ // Fresha's SPA can leave a scheduled navigation pending after the click.
+ // Wait for the actual destination control, then validate the exact form.
+ // This is a pre-Save transition; never use this to retry a calendar write.
+ await dialog.getByRole('button',{name:'Continue',exact:true}).click({noWaitAfter:true});
+ await page.getByRole('button',{name:'Save',exact:true}).waitFor({timeout:30000});
+}
 const conflict=text=>/conflict|not available|overlap|double.book/i.test(text);
 export function appointmentSummaryPattern(d){const escape=s=>String(s).replace(/[.*+?^${}()|[\]\\]/g,'\\$&');return new RegExp('^'+escape(d.time)+'\\s*•\\s*'+escape(d.durationMinutes)+'m\\s*•\\s*'+escape(d.barber)+'(?:\\s*Preferred team member)?$');}
 export function hasAppointmentSummary(text,d){return new RegExp(appointmentSummaryPattern(d).source,'m').test(text.replace(/\r/g,''));}
@@ -44,7 +51,7 @@ export function createFreshaBookingBrowser({context,root,verifyBusiness,clock=Da
    stage=mark('customer_profile_navigation');const c=d.customer;if(!/^\d{4,20}$/.test(c.id)||!c.email||!c.name)throw Error('verified_customer_binding_required');
    await p.goto(`${ORIGIN}/clients/list/drawer/clients/${c.id}?client-list-offset=0&client-list-query=${encodeURIComponent(c.email)}`,{waitUntil:'domcontentloaded'});
    const u=new URL(p.url());if(u.origin!==ORIGIN||u.pathname!==`/clients/list/drawer/clients/${c.id}`)throw Error('customer_profile_origin_mismatch');
-   stage=mark('customer_profile_loaded');await p.getByRole('button',{name:c.email,exact:true}).waitFor();stage=mark('customer_book_now');await p.getByRole('button',{name:'Book now',exact:true}).click();
+   stage=mark('customer_profile_loaded');await p.getByRole('button',{name:c.email,exact:true}).waitFor();stage=mark('customer_book_now');await p.getByRole('button',{name:'Book now',exact:true}).click({noWaitAfter:true});
    stage=mark('customer_calendar_navigation');await waitForCustomerCalendar(p,c.id);
    stage=mark('customer_available_times');await p.getByRole('button',{name:'View available times',exact:true}).click();
   }else{await p.getByRole('button',{name:'Add',exact:true}).click();await p.getByRole('button',{name:'Appointment',exact:true}).click();}
@@ -55,7 +62,7 @@ export function createFreshaBookingBrowser({context,root,verifyBusiness,clock=Da
   if(!select)return;
   stage=mark('time_selection');let card=dialog.getByText(d.time,{exact:true}),found=false;
   for(let n=0;n<6;n++){card=card.locator('..');if(await card.getByRole('button').count()===1&&await card.getByRole('heading').count()===1){await card.getByRole('button').click();found=true;break;}}
-  if(!found)throw Error('time_control_needs_inspection');stage=mark('time_continue');await dialog.getByRole('button',{name:'Continue',exact:true}).click();stage=mark('save_control');await p.getByRole('button',{name:'Save',exact:true}).waitFor();
+  if(!found)throw Error('time_control_needs_inspection');stage=mark('time_continue');await continueToBookingSummary(p,dialog);stage=mark('save_control');
  }catch(error){try{const u=new URL(p.url());if(u.origin===ORIGIN){await writeFile(join(root,'booking-availability-failure.json'),JSON.stringify({at:new Date(clock()).toISOString(),stage,path:u.pathname,error:String(error.message).slice(0,1600)}),{mode:0o600});const dialogs=p.getByRole('dialog');const target=await dialogs.count()?dialogs.last():p.locator('body');await writeFile(join(root,'booking-availability-failure-controls.txt'),await target.ariaSnapshot({timeout:2000}),{mode:0o600});}}catch{}throw error;} }
  async function validateForm(p,d){origin(p);const dialog=p.getByRole('dialog').filter({hasText:d.service.trim()}).filter({has:p.getByRole('button',{name:/^(Options|Save)$/})});await dialog.waitFor();if(await dialog.getByText('Appointments have a new look',{exact:true}).isVisible())await dialog.getByRole('button',{name:'Dismiss',exact:true}).click();const text=await dialog.innerText();
   if(!text.includes(d.service.trim())||!text.includes(d.barber)||!text.includes(`${d.durationMinutes}m`))throw Error('booking_form_mismatch');
