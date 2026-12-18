@@ -98,20 +98,20 @@ export function createFreshaBookingBrowser({context,root,verifyBusiness,clock=Da
    if(e.name==='TimeoutError'&&detailUrl&&!cancelled&&!existingPage){stage=mark('detail_calendar_recovery');return details(expected);}
    throw e;}
  }
- async function identify(j){
+ async function identify(j,existingPage=null){
   if(j.appointmentId)return j;
   if(!j.attempted||!j.details||!j.submittedAt||!Array.isArray(j.beforeIds))throw Error('creation_reference_requires_reconciliation');
-  stage=mark('creation_reconciliation');const calendarPage=await open(j.details.date);let id;
-  try{await calendarPage.locator('[id^="calendar-event-booking-"]').first().waitFor();id=soleNewBookingId(j.beforeIds,await calendarPage.locator('[id^="calendar-event-booking-"]').evaluateAll(es=>es.map(e=>e.id)));}finally{await calendarPage.close();}
+  stage=mark('creation_reconciliation');const calendarPage=existingPage||await open(j.details.date);let id;
+  try{origin(calendarPage);await calendarPage.locator('[id^="calendar-event-booking-"]').first().waitFor();id=soleNewBookingId(j.beforeIds,await calendarPage.locator('[id^="calendar-event-booking-"]').evaluateAll(es=>es.map(e=>e.id)));}finally{if(!existingPage)await calendarPage.close();}
   // Exact service, staff, time, walk-in state and URL binding are checked first.
   // Then require the provider's creation audit for this account and Save minute.
-  const found=await details({...j.details,appointmentId:id});
-  try{await found.p.getByRole('button',{name:'Options',exact:true}).click();await found.p.getByRole('menuitem',{name:'View appointment activity',exact:true}).click();const activity=found.p.getByRole('group',{name:'Appointment activity',exact:true});await activity.getByText('Appointment created',{exact:true}).waitFor();const audit=verifyCreationAudit(await activity.innerText(),j.submittedAt);j={...j,appointmentId:id,detailUrl:found.detailUrl,reconciliation:{...audit,source:'Fresha appointment activity',verifiedAt:new Date(clock()).toISOString()}};await save(j.proposalId,j);return j;}finally{await found.p.close();}
+  const found=await details({...j.details,appointmentId:id},{existingPage});
+  try{await found.p.getByRole('button',{name:'Options',exact:true}).click();await found.p.getByRole('menuitem',{name:'View appointment activity',exact:true}).click();const activity=found.p.getByRole('group',{name:'Appointment activity',exact:true});await activity.getByText('Appointment created',{exact:true}).waitFor();const audit=verifyCreationAudit(await activity.innerText(),j.submittedAt);j={...j,appointmentId:id,detailUrl:found.detailUrl,reconciliation:{...audit,source:'Fresha appointment activity',verifiedAt:new Date(clock()).toISOString()}};await save(j.proposalId,j);return j;}finally{if(!existingPage)await found.p.close();}
  }
- async function verified(q,j){
-  j=await identify(j);const expected={...q.details,appointmentId:j.appointmentId};
+ async function verified(q,j,existingPage=null){
+  j=await identify(j,existingPage);const expected={...q.details,appointmentId:j.appointmentId};
   let result;
-  try{result=await details(expected,{cancelled:q.action==='cancel',detailUrl:j.detailUrl});}
+  try{result=await details(expected,{cancelled:q.action==='cancel',detailUrl:j.detailUrl,existingPage});}
   catch(error){
    if(error.message!=='booking_summary_mismatch'||q.action!=='reschedule'||q.original?.appointmentId!==j.appointmentId)throw error;
    // A failed move is not a successful reschedule. Positively read the original
@@ -160,7 +160,7 @@ export function createFreshaBookingBrowser({context,root,verifyBusiness,clock=Da
    stage=mark('submission');await d.getByRole('button',{name:'Save',exact:true}).click();await p.waitForURL(u=>!u.pathname.includes('new-appointment'),{timeout:20000}).catch(()=>{});
    // The URL is accepted only when it binds an exact booking, never an appointment-group ID.
    const id=new URL(p.url()).searchParams.get('focusedBookingId');if(/^[0-9]{4,20}$/.test(id||'')&&!beforeIds.includes('calendar-event-booking-'+id)){j={...j,appointmentId:id};await save(q.proposalId,j);}
-   stage=mark('readback');return await verified(q,j);
+   stage=mark('readback');return await verified(q,j,p);
   }
   // Changes are permitted only to a newly created, journalled test ID from this
   // executor. A supplied or pre-existing customer booking can never pass this gate.
@@ -212,6 +212,6 @@ export function createFreshaBookingBrowser({context,root,verifyBusiness,clock=Da
    await writeFile(join(root,'booking-cancel-final-controls.txt'),await d.ariaSnapshot(),{mode:0o600});
    await save(q.proposalId,j);await d.getByRole('button',{name:'Cancel appointment',exact:true}).click();await d.getByRole('button',{name:'Cancel appointment',exact:true}).waitFor({state:'hidden'});
   }
-  stage=mark('readback');return await verified(q,j);
+  stage=mark('readback');return await verified(q,j,p);
  }catch(e){const persisted=q?.proposalId?await load(q.proposalId).catch(()=>null):null;await writeFile(join(root,'booking-failure.json'),JSON.stringify({at:new Date(clock()).toISOString(),proposalId:q?.proposalId,operation,stage,submissionRecorded:persisted?.attempted===true,appointmentId:persisted?.appointmentId||null,error:e.name==='TimeoutError'?'timeout':'provider_control',browserOperation:/(?:page|locator)\.[A-Za-z]+/.exec(e.message||'')?.[0]||null}),{mode:0o600}).catch(()=>{});try{if(p&&persisted?.attempted&&stage==='reschedule_save'){origin(p);await writeFile(join(root,'booking-save-failure-controls.txt'),await p.getByRole('dialog').last().ariaSnapshot({timeout:2000}),{mode:0o600});}if(p&&!persisted?.attempted&&origin(p).pathname.includes('new-appointment'))await writeFile(join(root,'booking-failure-controls.txt'),await p.getByRole('dialog').last().ariaSnapshot({timeout:2000}),{mode:0o600});}catch{}return{state:persisted?.attempted?'uncertain':'blocked',proposalId:q?.proposalId,reason:/^[a-z_]{1,80}$/.test(e.message)?e.message:'provider_'+stage+'_needs_inspection',submissionRecorded:persisted?.attempted===true};}finally{await p?.close().catch(()=>{});timing?.end();}}};
 }
