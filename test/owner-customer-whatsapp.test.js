@@ -1,3 +1,4 @@
+import {confirmationButtons,customerOffer,offerToken} from '../src/whatsapp/booking-interactive.js';
 import test from 'node:test';import assert from 'node:assert/strict';import {randomBytes,createHash} from 'node:crypto';
 import {createInMemoryStorage} from '../src/storage/in-memory-storage.js';
 import {createSharpCutsWhatsAppCoexistenceService} from '../src/whatsapp/sharp-cuts-coexistence.js';
@@ -78,4 +79,9 @@ test('unavailable named-barber preparation falls back to live alternatives, not 
 test('database JSON key order does not reject a saved interactive offer',async()=>{
  const f=await setup(true);
  await f.receive('jsonb-order-message','Haircut no beard with Hamood 5th Dec 12 pm');f.advance();await f.service.tick();await f.finish();const sent=await f.service.tick();assert.equal(sent.sent,true,JSON.stringify(sent));assert.equal(f.sent[0].type,'quick_reply');
+});
+
+
+for(const safe of [true,false])test('resume only a proven pre-provider guard failure: '+safe,async()=>{
+ const f=await setup(true);await f.receive('guard-recovery-message','Haircut no beard with Hamood 5th Dec 12 pm');f.advance();await f.service.tick();await f.finish();const id='owner_customer_wa_turn_'+H('guard-recovery-message'),task=await f.storage.getAutonomyTask(id,owner),q=await f.workflow.review(task.metadata.response.proposalId);const reply=customerOffer(q),interactive=confirmationButtons(q);await f.storage.updateAutonomyTask(id,owner,{metadata:{...task.metadata,state:'blocked',reply,interactive,offer:{proposalId:q.id,token:offerToken(q),expiresAt:q.expiresAt},result:{sent:false,reason:safe?'customer_reply_binding_required':'provider_outcome_uncertain'}}},task.stateVersion);const result=await f.service.tick();assert.equal(result.sent===true,safe);assert.equal(f.sent.length,safe?1:0);await f.service.tick();assert.equal(f.sent.length,safe?1:0);
 });
