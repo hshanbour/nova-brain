@@ -20,7 +20,8 @@ export async function inspectAppointmentControls(context,root){
   const date=p.getByRole('heading',{level:1}).getByRole('button');if(await date.count()!==1)throw Error('inspection_date_control_ambiguous');
   stage='date';await date.click({noWaitAfter:true});await capture('date');
   await writeFile(join(root,'inspection-date-inputs.json'),JSON.stringify(await p.getByRole('dialog').last().locator('input').evaluateAll(es=>es.map(e=>({type:e.type,placeholder:e.placeholder,ariaLabel:e.getAttribute('aria-label'),value:e.value})))),{mode:0o600});
-  await p.keyboard.press('Escape');
+  await writeFile(join(root,'inspection-date-buttons.json'),JSON.stringify(await p.getByRole('group',{name:'Edit date and time',exact:true}).getByRole('button').evaluateAll(es=>es.map(e=>({text:e.textContent,attributes:Object.fromEntries([...e.attributes].filter(a=>/aria|data-qa/.test(a.name)).map(a=>[a.name,a.value]))})))),{mode:0o600});
+  await p.getByRole('group',{name:'Edit date and time',exact:true}).getByRole('button',{name:'Back',exact:true}).click({noWaitAfter:true});
   stage='service';await service.click({noWaitAfter:true});await p.getByLabel('Start time',{exact:true}).waitFor();await capture('service');
   return{state:'controls_inspected',writes:false,stage};
  }catch(e){await writeFile(join(root,'inspection-failure.json'),JSON.stringify({stage,error:String(e.message).slice(0,1000)}),{mode:0o600});throw e;}finally{await p.close();}
