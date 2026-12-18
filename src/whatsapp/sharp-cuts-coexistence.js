@@ -193,7 +193,7 @@ export function createSharpCutsWhatsAppCoexistenceService({config,storage,ownerI
           await storage.ensureConversation({id:conversationId,ownerId,title:`Sharp Cuts WhatsApp · ${personId.slice(0,8)}`});
           await storage.appendMessage({id:`whatsapp-user-${hash(messageSid).slice(0,40)}`,conversationId,ownerId,role:"user",content:text});
           const seconds=Number(message.timestamp),providerSentAt=Number.isFinite(seconds)&&seconds>0?new Date(seconds*1000).toISOString():null;
-          if(!await storage.getActivity('wa-input-'+hash(messageSid),ownerId))await storage.appendActivity({id:'wa-input-'+hash(messageSid),ownerId,projectId:PROJECT_ID,action:'sharp_cuts_customer_input',status:'completed',summary:'Authenticated customer message timing and reply binding.',metadata:{providerSentAt,receivedAt:new Date(clock()).toISOString(),buttonId:interaction?.id?String(interaction.id).slice(0,160):null,replyTo:message.context?.id||null}});
+          if(!await storage.getActivity('wa-input-'+hash(messageSid),ownerId))await storage.appendActivity({id:'wa-input-'+hash(messageSid),ownerId,projectId:PROJECT_ID,action:'sharp_cuts_customer_input',status:'completed',summary:'Authenticated customer message timing and reply binding.',metadata:{providerSentAt,receivedAt:new Date(clock()).toISOString(),interactionType:interaction?'button':'text',buttonId:typeof interaction?.id==='string'?interaction.id.slice(0,1025):null,replyTo:message.context?.id||null}});
           const claimed=await storage.claimWhatsAppInbound({messageSid,ownerId,conversationId,contactId:personId,contactCiphertext:encryptContact(from,settings.identityKeyBytes),bodyHash:hash(text)});
           if(!claimed?.claimed){duplicates+=1;continue;}
           accepted+=1;

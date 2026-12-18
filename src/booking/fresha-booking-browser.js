@@ -201,7 +201,14 @@ export function createFreshaBookingBrowser({context,root,verifyBusiness,clock=Da
    let held=operation==='booking_commit'?preparedPages.get(q.proposalId):null;
    if(held){preparedPages.delete(q.proposalId);clearTimeout(held.timer);p=held.p;if(held.fingerprint!==fingerprint)throw Error('prepared_page_binding_expired');if(held.expires<=clock()){await p.close();p=null;held=null;}}
    let beforeIds;
-   if(held){stage=mark('prepared_form_resume');await p.bringToFront();beforeIds=held.beforeIds;}
+   if(held){
+    // A prepared form is not a reservation. Recheck current provider availability
+    // after customer confirmation, before journalling or touching Save.
+    const check=await open(q.details.date);
+    try{await check.locator('[id^="calendar-event-booking-"]').first().waitFor();beforeIds=await check.locator('[id^="calendar-event-booking-"]').evaluateAll(es=>es.map(e=>e.id));await available(check,q.details);}
+    finally{await check.close();}
+    stage=mark('prepared_form_resume');await p.bringToFront();
+   }
    else{stage=mark('calendar');p=await open(q.details.date);stage=mark('calendar_baseline');await p.locator('[id^="calendar-event-booking-"]').first().waitFor();beforeIds=await p.locator('[id^="calendar-event-booking-"]').evaluateAll(es=>es.map(e=>e.id));}
    // Empty/loading calendars are not a safe baseline for duplicate reconciliation.
    if(!beforeIds.length)throw Error('calendar_baseline_not_loaded');
@@ -232,7 +239,7 @@ export function createFreshaBookingBrowser({context,root,verifyBusiness,clock=Da
   // journal-bound appointment separately. No Save is involved in this check.
   if(q.action==='reschedule'){const check=await open(q.details.date);try{await available(check,q.details);}finally{await check.close();}}
   stage=mark('original_readback');let loaded;
-  if(held){await p.bringToFront();const u=origin(p);if(u.searchParams.get('focusedBookingId')!==original.appointmentId||!u.pathname.includes('/view-appointment/'))throw Error('appointment_url_binding_invalid');await validateForm(p,original);loaded={p,detailUrl:p.url()};}
+  if(held){await p.close();p=null;loaded=await details(original);p=loaded.p;}
   else{loaded=await details(original,{detailUrl:prior.detailUrl,existingPage:p});p=loaded.p;}
   if(operation==='booking_prepare'){
    if(q.action==='cancel'&&q.details.customer){

@@ -6,7 +6,7 @@ import {confirmationButtons,customerOffer,offerToken,bookingButton} from './book
 import {availabilityDecision} from '../booking/customer-availability.js';
 import {unconfirmedBookingMessage} from '../booking/customer-status.js';
 const hash=s=>createHash('sha256').update(s).digest('hex'),PREFIX='whatsapp_sharp-cuts-web_',STATE='owner_customer_whatsapp_state_v1';
-const isConfirm=s=>/^\s*(?:confirm|yes(?: please|,? book it)?|نعم|أكد|اكيد)\s*[.!]?\s*$/i.test(s);
+const isConfirm=s=>/^\s*(?:confirm(?: cancellation)?|yes(?: please|,? book it)?|نعم|أكد|اكيد)\s*[.!]?\s*$/i.test(s);
 const isStop=s=>/^\s*(stop|unsubscribe|quit|end)\s*[.!]?\s*$/i.test(s);
 export function createOwnerCustomerBookingTest({storage,ownerId,config,binding,conversation,workflow,operations,clock=Date.now,fetchImpl=globalThis.fetch}){
  const outcomes=createOwnerBookingOutcomeNotifier({storage,ownerId,binding,workflow,config,clock,fetchImpl});
@@ -45,39 +45,50 @@ export function createOwnerCustomerBookingTest({storage,ownerId,config,binding,c
   const messages=await Promise.all(rows.map(textFor));if(messages.some(m=>!m))return{worked:false,reason:'inbound_text_unavailable'};
   if(messages.some(m=>isStop(m.content))){await patch(state,{stopped:true,offer:null,latest:{at:stamp(),state:'opt_out',recordRef:ref}});return{worked:false,reason:'customer_opt_out'};}
   const last=messages.at(-1).content,combined=messages.map(m=>m.content).join('\n').slice(0,2000);
-  const interaction=(await storage.getActivity('wa-input-'+ref,ownerId))?.metadata||{},button=bookingButton(interaction.buttonId);
+  const inputs=await Promise.all(rows.map(async r=>(await storage.getActivity('wa-input-'+hash(r.messageSid),ownerId))?.metadata||{}));
+  const interaction=inputs.at(-1),isButton=i=>i.interactionType==='button'||i.buttonId!=null;
+  const hasButton=inputs.some(isButton),button=bookingButton(interaction.buttonId);
+  const offerScope={contactId:record.contactId,conversationId:record.conversationId,testRunId:g.testRunId||'legacy',customerId:g.customer.id};
   let pId=state.metadata.proposalId||g.currentProposalId||g.rootProposalId,p=pId?await workflow.review(pId):null;
   if(p?.state==='verified'&&g.currentProposalId&&g.currentProposalId!==pId){pId=g.currentProposalId;p=await workflow.review(pId);}
   if(task?.metadata.confirmationAttempt&&!task.metadata.response){const observed=await workflow.review(task.metadata.confirmationAttempt.proposalId);task=await patch(task,{state:'waiting',writeSubmitted:true,response:{proposalId:observed.id,jobId:observed.jobId,plan:{intent:'confirm'}}});}
   if(!task){
    task=await storage.createAutonomyTask({id,ownerId,projectId:'sharp-cuts-web',title:'Owner WhatsApp booking turn',objective:'Coalesced customer request; exact receipt before success.',taskType:'customer_test_turn',maxRetries:0,maxSteps:1,metadata:{state:'interpreting',recordRef:ref,batchRefs:rows.map(r=>hash(r.messageSid)),receivedAt:rows[0].createdAt,startedAt:stamp(),timing:{queueMs:clock()-Date.parse(rows[0].createdAt)}}});
    let response;try{
-    const offer=state.metadata.offer,confirm=(button?.action==='confirm'||isConfirm(last));
+    const offer=state.metadata.offer,confirm=(button?.action==='confirm'||(!hasButton&&isConfirm(last)));
     const noNewDetails=rows.length===1;
     const sourceTime=Date.parse(interaction.providerSentAt||'');
-    const validOffer=offer&&p&&offer.proposalId===p.id&&offer.token===offerToken(p)&&Date.parse(p.expiresAt)>clock()&&p.state==='awaiting_confirmation'&&sourceTime>=Math.floor(Date.parse(offer.sentAt)/1000)*1000;
-    if(confirm&&noNewDetails&&validOffer&&(!button||button.token===offer.token)){
+    const validOffer=offer&&p&&offer.proposalId===p.id&&offer.token===offerToken(p,offerScope)&&p.details.customer?.id===g.customer.id&&Date.parse(p.expiresAt)>clock()&&p.state==='awaiting_confirmation'&&sourceTime>=Math.floor(Date.parse(offer.sentAt)/1000)*1000;
+    if(hasButton&&noNewDetails&&(!button||!validOffer||button.token!==offer.token)){
+     // A provider button is never typed approval, even if its visible title is Confirm.
+     response={message:'That button is no longer valid. Please use the latest appointment offer, or tell me what you would like to do.',plan:{intent:'enquiry'}};
+     task=await patch(task,{confirmationRejected:!button?'unreadable_button':'stale_or_unbound_button'});
+    }else if(confirm&&noNewDetails&&validOffer&&(!hasButton||button?.token===offer.token)){
      // Durable intent precedes write. A crash resumes receipt inspection only.
      task=await patch(task,{confirmationAttempt:{proposalId:p.id,offerToken:offer.token,at:stamp()}});
      const c=await workflow.confirmation(p.id),dispatched=await workflow.confirm({proposalId:p.id,confirmation:c.confirmation,approval:'ONE_OWNER_CUSTOMER_TEST'});
      response={proposalId:p.id,jobId:dispatched.jobId,plan:{intent:'confirm'}};task=await patch(task,{writeSubmitted:true});state=await patch(state,{offer:null});
-    }else if(button?.action==='change'||/^change details[.!]?$/i.test(last.trim())){
+    }else if((button?.action==='change'&&noNewDetails&&validOffer&&button.token===offer.token)||(!hasButton&&/^change details[.!]?$/i.test(last.trim()))){
      state=await patch(state,{offer:null});response={message:'What would you like to change: the day, time or barber?',plan:{intent:'enquiry'}};
-    }else if((confirm||/^\s*(continue|ready)\s*[.!]?\s*$/i.test(last))&&p&&!p.receipt){
+    }else if(!hasButton&&(confirm||/^\s*(continue|ready)\s*[.!]?\s*$/i.test(last))&&p&&!p.receipt){
      // Expired/old confirmation is not consent. Recheck the same exact details,
      // then send a new offer with its own token; never submit a calendar write.
      state=await patch(state,{offer:null});const fresh=await samePreparation(p,'refresh-offer:'+ref,g.currentProposalId||g.rootProposalId);response={proposalId:fresh.id,plan:{intent:'create'}};
-    }else if(confirm&&p?.receipt){response={message:p.receipt.cancelled?'That test appointment is already cancelled.':`Your appointment is already booked. Reference ${p.receipt.bookingReference||p.receipt.appointmentId}.`,plan:{intent:'enquiry'}};
+    }else if(!hasButton&&confirm&&p?.receipt){response={message:p.receipt.cancelled?'Your appointment is already cancelled.':`Your appointment is already booked. Reference ${p.receipt.bookingReference||p.receipt.appointmentId}.`,plan:{intent:'enquiry'}};
     }else{
-     state=await patch(state,{offer:null});response=await conversation.turn({message:combined,messageParts:messages.map(m=>m.content),conversationId:state.metadata.conversationId,requestId:'owner-wa:'+ref,testOnly:true,ownerCustomerTest:true,proposalId:pId});
+     const spoken=messages.filter((m,i)=>!isButton(inputs[i])).map(m=>m.content);
+     const conversationProposalId=p?.original&&!p.receipt?g.currentProposalId:pId;
+     response=spoken.length?await conversation.turn({message:spoken.join('\n').slice(0,2000),messageParts:spoken,conversationId:state.metadata.conversationId,requestId:'owner-wa:'+ref,testOnly:true,ownerCustomerTest:true,proposalId:conversationProposalId}):{message:'Please use the latest appointment offer.',plan:{intent:'enquiry'}};
+     const changed=response.proposalId&&response.proposalId!==pId||response.availabilityJobs?.length||(response.plan?.clearFields||[]).length||['create','reschedule','cancel'].includes(response.plan?.intent)||['service','barber','date','time'].some(k=>response.plan?.[k]&&response.plan[k]!==p?.details?.[k]);
+     if(changed)state=await patch(state,{offer:null});
      // A model interpretation never grants authority to a stale typed Confirm.
      if(response.plan?.intent==='confirm'){
       const plan=response.plan,unchanged=['service','barber','date','time'].every(k=>!plan[k]||plan[k]===p?.details?.[k]);
       const clear=(plan.clearFields||[]).length>0,conditional=/\b(?:but|unless|if|instead|not|don't|change)\b/i.test(last);
-      if(plan.explicitConfirmation===true&&validOffer&&noNewDetails&&unchanged&&!clear&&!conditional&&!button){
+      if(plan.explicitConfirmation===true&&validOffer&&noNewDetails&&unchanged&&!clear&&!conditional&&!hasButton){
        task=await patch(task,{confirmationAttempt:{proposalId:p.id,offerToken:offer.token,at:stamp(),source:'customer_semantic_confirmation'}});
        const c=await workflow.confirmation(p.id),dispatched=await workflow.confirm({proposalId:p.id,confirmation:c.confirmation,approval:'ONE_OWNER_CUSTOMER_TEST'});
-       response={proposalId:p.id,jobId:dispatched.jobId,plan:{intent:'confirm'}};task=await patch(task,{writeSubmitted:true});
+       response={proposalId:p.id,jobId:dispatched.jobId,plan:{intent:'confirm'}};task=await patch(task,{writeSubmitted:true});state=await patch(state,{offer:null});
       }else response={message:'Please confirm the latest appointment details, or tell me what you would like to change.',plan:{intent:'enquiry'}};
      }
     }
@@ -119,7 +130,7 @@ export function createOwnerCustomerBookingTest({storage,ownerId,config,binding,c
      task=await patch(task,{needsReview:true,operatorDiagnostic:{proposalId:q.id,jobId:q.job.id,reason:q.job.result?.reason||q.job.reason||'booking_result_unverified',submissionRecorded:q.job.result?.submissionRecorded??null,at:stamp()}});
     }
     else if(q.receipt){const a=q.receipt;reply=`${a.cancelled?'Your cancellation is confirmed':'Your appointment is confirmed'} — ${a.service.trim()} with ${a.barber}, ${a.date} at ${a.time}. Reference: ${a.bookingReference||a.appointmentId}.`;}
-    else if(q.state==='awaiting_confirmation'&&Date.parse(q.expiresAt)>clock()){reply=customerOffer(q);interactive=confirmationButtons(q);offer={proposalId:q.id,token:offerToken(q),expiresAt:q.expiresAt};}
+    else if(q.state==='awaiting_confirmation'&&Date.parse(q.expiresAt)>clock()){reply=customerOffer(q);interactive=confirmationButtons(q,offerScope);offer={proposalId:q.id,token:offerToken(q,offerScope),scope:offerScope,action:q.action,expiresAt:q.expiresAt};}
     else reply='That time check has expired. Nothing has been booked. Reply Continue and I’ll check your saved details again.';
     task=await patch(task,{timing:{...task.metadata.timing,availabilityQueueMs:q.job?.timing?.queueWaitMs??null,availabilityExecutionMs:q.job?.timing?.executionMs??null}});
    }else if(r.jobId){const j=await operations.result(r.jobId);if(['queued','running'].includes(j.status))return{worked:false,waiting:true};reply=j.result?.state==='availability_read'?`${j.result.barber} is available at ${j.result.times.slice(0,12).join(', ')||'no times'} on ${j.result.date}. Which time suits you?`:'I couldn’t check availability. No booking has been made.';}
