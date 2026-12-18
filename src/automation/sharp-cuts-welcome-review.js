@@ -65,7 +65,9 @@ function validateCopy(input){
   return copy;
 }
 export function createWelcomeReview({storage,ownerId,customerReader,senderClient,clock=()=>new Date()}){
-  const events=()=>storage.listActivity(ownerId,{projectId,limit:200});
+  // Select campaign evidence before limiting; busy booking activity must not hide
+  // a saved review or its test receipt. Owner/project scope remains mandatory.
+  const events=()=>storage.listActivity(ownerId,{projectId,actions:[action,'sharp_cuts_welcome_test_receipt'],limit:200});
   const project=async()=>{if(!(await storage.listProjects(ownerId)).some(p=>p.id===projectId))throw Object.assign(Error('Sharp Cuts workspace access is unavailable.'),{statusCode:403});};
   async function read(){
     await project();

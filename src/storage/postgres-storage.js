@@ -1895,11 +1895,12 @@ export function createPostgresStorage({ connectionString, sqlClient } = {}) {
         )[0],
       );
     },
-    async listActivity(ownerId, { projectId, runId, limit = 100 } = {}) {
+    async listActivity(ownerId, { projectId, runId, actions, limit = 100 } = {}) {
+      if (actions !== undefined && (!Array.isArray(actions) || !actions.length || actions.some(action => typeof action !== 'string' || !action))) throw new TypeError('Activity actions must be a non-empty string list.');
       return (
         await run(
-          "SELECT * FROM nova_activity_events WHERE owner_id=$1 AND ($2::text IS NULL OR project_id=$2) AND ($3::text IS NULL OR run_id=$3) ORDER BY sequence DESC LIMIT $4",
-          [ownerId, projectId || null, runId || null, limit],
+          "SELECT * FROM nova_activity_events WHERE owner_id=$1 AND ($2::text IS NULL OR project_id=$2) AND ($3::text IS NULL OR run_id=$3) AND ($5::text[] IS NULL OR action=ANY($5::text[])) ORDER BY sequence DESC LIMIT $4",
+          [ownerId, projectId || null, runId || null, limit, actions ?? null],
         )
       ).map(activityRow);
     },

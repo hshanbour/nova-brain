@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {createWelcomeReview,welcomeCosts,welcomeEmailHtml,DEFAULT_WELCOME_COPY,WELCOME_EVIDENCE} from '../src/automation/sharp-cuts-welcome-review.js';
 import {SHARP_CUTS_EMAIL_SOURCE} from '../src/email/sharp-cuts-audience.js';
 import {continuityRouteAllowed,continuityToolAllowed} from '../src/identity/continuity-preview.js';
+import {createInMemoryStorage} from '../src/storage/in-memory-storage.js';
 function fixture({projects=[{id:'sharp-cuts-web'}],unavailable=false}={}){
  const events=[],calls=[];
  const service=createWelcomeReview({ownerId:'synthetic-owner',clock:()=>new Date('2026-11-20T12:00:00Z'),
@@ -44,4 +45,22 @@ test('owner creative test verifies only the saved draft without scanning any cus
  const forbidden=async()=>{throw Error('customer inventory must not run');};
  const svc=createWelcomeReview({ownerId:'owner',storage:{listProjects:async()=>[{id:'sharp-cuts-web'}],listActivity:async()=>[{action:'sharp_cuts_welcome_review_saved',metadata:{review:saved}}]},customerReader:{snapshot:forbidden},senderClient:{inspectSuppressionReadiness:forbidden,inspectCampaignReadiness:forbidden,inspectPreparedCampaign:async args=>{checks++;assert.equal(args.campaignId,'J6P5lD');assert.match(args.html,/logo_hq/);return {ready:true,submitted:0};}}});
  const result=await svc.readTestPreparation();assert.equal(result.review.id,'saved');assert.equal(result.preparation.provider.ready,true);assert.equal(checks,1);
+});
+
+test('busy project activity cannot hide a saved campaign or test receipt, or select another owner/project',async()=>{
+ const storage=createInMemoryStorage(),ownerId='synthetic-owner',projectId='sharp-cuts-web';
+ const review={id:'preserved-review',projectId,copy:DEFAULT_WELCOME_COPY};
+ const add=(action,metadata={},scope={})=>storage.appendActivity({ownerId,projectId,action,status:'completed',summary:'Synthetic regression',metadata,...scope});
+ await add('sharp_cuts_welcome_review_saved',{review});
+ await add('sharp_cuts_welcome_test_receipt',{receipt:{status:'submitted',messageId:'synthetic-receipt'}});
+ for(let i=0;i<3016;i++)await add('unrelated_booking_event');
+ await add('sharp_cuts_welcome_review_saved',{review:{...review,id:'foreign-owner'}},{ownerId:'another-owner'});
+ await add('sharp_cuts_welcome_review_saved',{review:{...review,id:'foreign-project'}},{projectId:'another-project'});
+ assert.equal((await storage.listActivity(ownerId,{projectId,limit:200})).some(e=>e.action==='sharp_cuts_welcome_review_saved'),false);
+ let inspections=0;
+ const svc=createWelcomeReview({ownerId,storage:{...storage,listProjects:async()=>[{id:projectId}]},senderClient:{inspectCampaignReadiness:async()=>({groups:[]}),inspectPreparedCampaign:async()=>{inspections++;return {checked:true,status:'DRAFT',ready:false,submitted:0};}}});
+ const result=await svc.read();assert.equal(result.review.id,'preserved-review');assert.equal(result.ownerTest.messageId,'synthetic-receipt');assert.equal(result.preparation.provider.status,'DRAFT');
+ assert.equal((await svc.readTestPreparation()).review.id,'preserved-review');assert.equal(inspections,2);
+ assert.equal(result.approval.launchEnabled,false);
+ await assert.rejects(storage.listActivity(ownerId,{actions:[]}),/non-empty/);
 });

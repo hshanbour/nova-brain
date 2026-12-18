@@ -38,3 +38,11 @@ Audience remains a historical 1,240-address shortlist (Gmail 516, Yahoo 38, Micr
 Launch remains held. A 17:00 London target on 18 December is a proposal only if all acceptance gates and explicit final approval occur first; otherwise defer. No silent fallback to Gmail-only recipients.
 
 Rollback: revert this focused commit on the same Preview branch. No data/schema/credential migration was introduced.
+
+## Signed-in follow-up, 18 December 13:25 GMT
+
+Nova sign-in succeeded. Live Sender REST inventory reads J6P5lD as DRAFT with 1,240 recipients and no validation errors. The audience fingerprint still matches: Gmail 516, Yahoo 38, Microsoft 472, other 214; no restricted members of that group. This does not refresh Fresha consent.
+
+Found a separate Nova lookup defect: campaign review read only the newest 200 project events before filtering for the saved review. The last saved review (20 November 17:16:58 GMT) has 3,016 newer project events, so the UI skipped detailed campaign inspection and incorrectly displayed an unavailable status. Added a parameterised action filter before LIMIT, retaining owner/project boundaries. No records are changed or copied. Regression uses 3,016 unrelated events plus foreign-owner/project records; 27 focused checks passed. Detailed deployed read-back remains to be verified after this repair.
+
+The received Yahoo campaign message 31jLLn-qZWZKyy-1bGr3D@sendersrv.com (9 December 13:04:15 GMT) still resides in Spam. SPF passes sendersrv.com; aligned DKIM passes sharpcuts.uk; DMARC passes. Return-Path uses sendersrv.com, and there is no explicit Reply-To header. One-click List-Unsubscribe headers are present. Sending IP was 185.3.229.130, before the provider's 15:33 pool-change confirmation. No fresh post-change test, exact Yahoo filtering cause or new Inbox result is established. Credentials and recipient-specific unsubscribe URLs are excluded from this report.

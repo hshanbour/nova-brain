@@ -1424,13 +1424,15 @@ export function createInMemoryStorage({ clock = () => new Date() } = {}) {
       activity.push(event);
       return copy(event);
     },
-    async listActivity(ownerId, { projectId, runId, limit = 100 } = {}) {
+    async listActivity(ownerId, { projectId, runId, actions, limit = 100 } = {}) {
+      if (actions !== undefined && (!Array.isArray(actions) || !actions.length || actions.some(action => typeof action !== 'string' || !action))) throw new TypeError('Activity actions must be a non-empty string list.');
       return activity
         .filter(
           (item) =>
             item.ownerId === ownerId &&
             (!projectId || item.projectId === projectId) &&
-            (!runId || item.runId === runId),
+            (!runId || item.runId === runId) &&
+            (!actions || actions.includes(item.action)),
         )
         .sort((a, b) => b.sequence - a.sequence)
         .slice(0, limit)
