@@ -26,5 +26,5 @@ export async function inspectAppointmentControls(context,root){
   stage='service';await service.click({noWaitAfter:true});await p.getByLabel('Start time',{exact:true}).waitFor();await capture('service');await p.getByRole('group',{name:'Edit service',exact:true}).getByRole('button',{name:'Back',exact:true}).click({noWaitAfter:true});
   stage='different_day_form';const date=new Date().toISOString().slice(0,10),next=new Date(Date.parse(date+'T12:00:00Z')+86400000).toISOString().slice(0,10);await prepareAppointmentDateTime(p,{date,barber:parts[3].trim()},{date:next,barber:parts[3].trim(),time:parts[1]});await capture('different-day-ready-no-apply');
   return{state:'controls_inspected',writes:false,stage};
- }catch(e){await writeFile(join(root,'inspection-failure.json'),JSON.stringify({stage,error:String(e.message).slice(0,1000)}),{mode:0o600});throw e;}finally{await p.close();}
+ }catch(e){await writeFile(join(root,'inspection-failure.json'),JSON.stringify({stage,error:String(e.message).slice(0,1000)}),{mode:0o600});await capture('failed-controls').catch(()=>{});throw e;}finally{await p.close();}
 }
