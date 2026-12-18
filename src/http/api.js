@@ -2684,6 +2684,13 @@ export function createApi({
           response.setHeader('Cache-Control','no-store');response.setHeader('Referrer-Policy','no-referrer');response.setHeader('Content-Type','text/html; charset=utf-8');response.setHeader('Content-Security-Policy',`default-src 'none'; script-src 'sha256-${createHash('sha256').update(script).digest('base64')}'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'`);
           response.end(`<!doctype html><title>Sharp Cuts controlled reply</title><h1>One approved WhatsApp test reply</h1><p>This sends only the displayed reply to the approved test recipient. Historical work and automatic replies remain held. Submitted does not mean delivered.</p><pre>Loading persisted draft…</pre><button disabled>Send this one approved reply</button><script>${script}</script>`);return;
         }
+        if(pathname==='/api/business-automation/sharp-cuts/whatsapp/customer-lookup'){
+          if(!connectedPreview||!authorizeConsole||!sharpCutsWhatsAppService||!freshaOperations){sendJson(response,403,{error:'Authenticated original Preview required.'});return;}
+          if(request.method!=='POST'||!request.headers.origin||!sameOriginRequest(request)){sendJson(response,403,{error:'Same-origin owner request required.'});return;}
+          await ready();const input=await readJsonBody(request,1024);response.setHeader('Cache-Control','no-store');
+          const source=await sharpCutsWhatsAppService.customerLookupSource(input.recordRef);
+          const job=await freshaOperations.customerLookup(source);sendJson(response,200,{id:job.id,status:job.status,result:job.result,readOnly:true,bookingAccessGranted:false});return;
+        }
         if(pathname==='/api/business-automation/sharp-cuts/whatsapp/intake-review'){
           if(!connectedPreview||!authorizeConsole||!sharpCutsWhatsAppService){sendJson(response,403,{error:'Authenticated original Preview required.'});return;}
           if(request.method!=='GET'){sendJson(response,405,{error:'This incident review is read-only.'});return;}

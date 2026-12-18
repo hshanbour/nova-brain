@@ -41,3 +41,22 @@ test('unchanged reschedule recovery requires an exact original read receipt, not
   assert.equal(r.status,'blocked');assert.equal(r.result.originalVerified===true,changed===null);assert.notEqual(r.result.state,'booking_verified');
  }
 });
+
+
+test('customer candidate read uses cloud lease only and never accepts an identity grant',async()=>{
+ const f=fixture(),q={source:'authenticated_whatsapp_inbound',phone:'+447700900111',contactId:'a'.repeat(64),sourceRecordRef:'b'.repeat(64)};
+ const first=await f.service.customerLookup(q);assert.equal((await f.service.customerLookup(q)).id,first.id);assert.equal((await f.service.next(worker)).worked,false);
+ const cloud={...worker,connection:{state:'business_visible',localOnly:false}},job=await f.service.next(cloud);assert.equal(job.operation,'customer_lookup');
+ const r=await f.service.complete({...job,workerId:cloud.workerId,result:{state:'customer_candidates_read',contactId:q.contactId,sourceRecordRef:q.sourceRecordRef,candidates:[{id:'99001122',email:'never-expose@example.test'}],identityVerified:false,bookingAccessGranted:false}});
+ assert.equal(r.status,'completed');assert.equal(r.result.match,'single_exact_contact');assert.equal(r.result.bookingAccessGranted,false);assert.ok(!JSON.stringify(r.result).includes('email'));
+ await assert.rejects(()=>f.service.customerLookup({...q,phone:'+447700900112'}),{code:'duplicate_request_conflict'});
+ await assert.rejects(()=>f.service.request({operation:'customer_lookup',...q,requestId:'untrusted-lookup'}));
+});
+
+
+test('customer lookup rejects forged identity grants and unrelated contact receipts',async()=>{
+ for(const change of [{identityVerified:true},{bookingAccessGranted:true},{contactId:'c'.repeat(64)},{sourceRecordRef:'d'.repeat(64)}]){
+  const f=fixture(),q={source:'authenticated_whatsapp_inbound',phone:'+447700900111',contactId:'a'.repeat(64),sourceRecordRef:'b'.repeat(64)};await f.service.customerLookup(q);const claim=await f.service.next({...worker,connection:{state:'business_visible',localOnly:false}});
+  const r=await f.service.complete({...claim,workerId:worker.workerId,result:{state:'customer_candidates_read',contactId:q.contactId,sourceRecordRef:q.sourceRecordRef,candidates:[{id:'99001122'}],identityVerified:false,bookingAccessGranted:false,...change}});assert.equal(r.status,'blocked');
+ }
+});

@@ -56,6 +56,17 @@ export function createSharpCutsWhatsAppCoexistenceService({config,storage,ownerI
     throw new SharpCutsWhatsAppError(uncertain?"Submission has no conclusive provider receipt. Reconcile before retrying.":"Gupshup rejected the owner-test reply.",{code:uncertain?"sharp_cuts_whatsapp_send_uncertain":"sharp_cuts_whatsapp_provider_rejected",statusCode:502,category:"provider"});
   }
   return Object.freeze({
+    async customerLookupSource(recordRef){
+      if(!/^[a-f0-9]{64}$/.test(recordRef||''))throw new SharpCutsWhatsAppError('Invalid inbound reference.',{code:'whatsapp_record_invalid'});
+      const since=new Date(clock()-31*86400000).toISOString();
+      for(let offset=0;offset<4000;offset+=200){
+        const page=await storage.reviewProjectWhatsAppInbound(ownerId,CONVERSATION_PREFIX,{since,offset,limit:200});
+        const row=page.records.find(r=>hash(r.messageSid)===recordRef);
+        if(row){const phone=decryptContact(row.contactCiphertext,settings.identityKeyBytes);if(row.contactId!==contactId(phone)||row.conversationId!==CONVERSATION_PREFIX+row.contactId.slice(0,32))throw new SharpCutsWhatsAppError('Contact binding mismatch.',{code:'whatsapp_contact_binding_invalid'});return{source:'authenticated_whatsapp_inbound',phone,contactId:row.contactId,sourceRecordRef:recordRef};}
+        if(offset+page.records.length>=page.total||!page.records.length)break;
+      }
+      throw new SharpCutsWhatsAppError('Recent inbound evidence was not found.',{code:'whatsapp_record_not_found',statusCode:404});
+    },
     async intakeReview({since=new Date(clock()-7*86400000).toISOString(),offset=0,limit=100}={}){
       const start=Date.parse(since);if(!Number.isFinite(start)||start>clock()||start<clock()-31*86400000||!Number.isInteger(offset)||offset<0||!Number.isInteger(limit)||limit<1||limit>200)throw new SharpCutsWhatsAppError('Choose a bounded recent intake window.',{code:'whatsapp_review_window_invalid'});
       const page=await storage.reviewProjectWhatsAppInbound(ownerId,CONVERSATION_PREFIX,{since:new Date(start).toISOString(),limit,offset});

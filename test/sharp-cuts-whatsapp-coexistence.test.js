@@ -315,3 +315,11 @@ test('read-only intake review counts all recent records, paginates beyond twenty
  assert.deepEqual((await storage.reviewProjectWhatsAppInbound('another-owner','whatsapp_sharp-cuts-web_',{since:new Date(Date.now()-86400000).toISOString()})).records,[]);
  await assert.rejects(service.intakeReview({limit:201}),e=>e.code==='whatsapp_review_window_invalid');
 });
+
+
+test('candidate lookup derives exact encrypted contact from owned intake, leaves queue unchanged',async()=>{
+ const {storage,service,calls}=await fixture(),sid='wamid.lookup-contact';await service.receive(payload('My number is +447700900999',sid),'Bearer '+TOKEN);
+ const row=await storage.getWhatsAppInbound(sid,OWNER),review=await service.intakeReview(),ref=review.records.find(r=>r.conversationId===row.conversationId).recordRef;
+ const q=await service.customerLookupSource(ref);assert.equal(q.phone,'+447700900111');assert.equal(q.contactId,row.contactId);assert.equal(q.sourceRecordRef,ref);assert.equal(q.source,'authenticated_whatsapp_inbound');
+ assert.deepEqual(await storage.getWhatsAppInbound(sid,OWNER),row);assert.equal(calls.length,0);await assert.rejects(()=>service.customerLookupSource('0'.repeat(64)),e=>e.code==='whatsapp_record_not_found');
+});
