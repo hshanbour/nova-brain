@@ -1,0 +1,27 @@
+import {writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
+
+// Read controls on an unsaved, customer-free form. No Save, Apply, checkout,
+// existing appointment or notification setting is touched by this probe.
+export async function inspectAppointmentControls(context,root){
+ const p=await context.newPage();p.setDefaultTimeout(30000);let stage='calendar';
+ const capture=async name=>writeFile(join(root,'inspection-'+name+'.txt'),await p.getByRole('dialog').last().ariaSnapshot(),{mode:0o600});
+ try{
+  await p.goto('https://partners.fresha.com/calendar?view=day&location_id=139805&calendar_selected_resources=e-working',{waitUntil:'domcontentloaded'});
+  const u=new URL(p.url());if(u.origin!=='https://partners.fresha.com'||u.searchParams.get('location_id')!=='139805')throw Error('inspection_origin_mismatch');
+  await p.getByRole('button',{name:'Add',exact:true}).click({noWaitAfter:true});await p.getByRole('button',{name:'Appointment',exact:true}).click({noWaitAfter:true});
+  const service=p.getByRole('button',{name:'Haircut (no beard trim )',exact:true});await service.or(p.getByText('View available times',{exact:true})).first().waitFor();if(!await service.isVisible())await p.getByText('View available times',{exact:true}).click({noWaitAfter:true});
+  await service.click({noWaitAfter:true});await p.getByRole('button',{name:'Continue',exact:true}).click({noWaitAfter:true});
+  stage='times';const dialog=p.getByRole('dialog').last();await dialog.getByText('Available times',{exact:true}).waitFor();const first=dialog.getByText(/^\d{1,2}:\d{2}\s*(am|pm)$/i).first();await first.waitFor();let card=first,selected=false;
+  for(let n=0;n<6;n++){card=card.locator('..');if(await card.getByRole('button').count()===1&&await card.getByRole('heading').count()===1){await card.getByRole('button').click({noWaitAfter:true});selected=true;break;}}
+  if(!selected)throw Error('inspection_time_control_unknown');await p.getByRole('button',{name:'Continue',exact:true}).click({noWaitAfter:true});await p.getByRole('button',{name:'Save',exact:true}).waitFor();
+  if(!new URL(p.url()).pathname.includes('new-appointment'))throw Error('inspection_unsaved_form_required');
+  stage='summary';await capture('summary');
+  const date=p.getByRole('heading',{level:1}).getByRole('button');if(await date.count()!==1)throw Error('inspection_date_control_ambiguous');
+  stage='date';await date.click({noWaitAfter:true});await capture('date');
+  await writeFile(join(root,'inspection-date-inputs.json'),JSON.stringify(await p.getByRole('dialog').last().locator('input').evaluateAll(es=>es.map(e=>({type:e.type,placeholder:e.placeholder,ariaLabel:e.getAttribute('aria-label'),value:e.value})))),{mode:0o600});
+  await p.keyboard.press('Escape');
+  stage='service';await service.click({noWaitAfter:true});await p.getByLabel('Start time',{exact:true}).waitFor();await capture('service');
+  return{state:'controls_inspected',writes:false,stage};
+ }catch(e){await writeFile(join(root,'inspection-failure.json'),JSON.stringify({stage,error:String(e.message).slice(0,1000)}),{mode:0o600});throw e;}finally{await p.close();}
+}
