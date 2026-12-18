@@ -1,3 +1,4 @@
+import {createOwnerBookingOutcomeNotifier} from './owner-booking-outcome.js';
 import {createHash,createHmac,randomUUID} from 'node:crypto';
 import {createSharpCutsWhatsAppCoexistenceService} from './sharp-cuts-coexistence.js';
 import {deliveryEvidence} from './delivery-evidence.js';
@@ -8,6 +9,7 @@ const hash=s=>createHash('sha256').update(s).digest('hex'),PREFIX='whatsapp_shar
 const isConfirm=s=>/^\s*(?:confirm|yes(?: please|,? book it)?|نعم|أكد|اكيد)\s*[.!]?\s*$/i.test(s);
 const isStop=s=>/^\s*(stop|unsubscribe|quit|end)\s*[.!]?\s*$/i.test(s);
 export function createOwnerCustomerBookingTest({storage,ownerId,config,binding,conversation,workflow,operations,clock=Date.now,fetchImpl=globalThis.fetch}){
+ const outcomes=createOwnerBookingOutcomeNotifier({storage,ownerId,binding,workflow,config,clock,fetchImpl});
  const stamp=()=>new Date(clock()).toISOString();
  async function patch(row,metadata){const r=await storage.updateAutonomyTask(row.id,ownerId,{metadata:{...row.metadata,...metadata}},row.stateVersion);if(!r)throw Error('customer_test_turn_conflict');return r;}
  async function held(g){
@@ -30,7 +32,8 @@ export function createOwnerCustomerBookingTest({storage,ownerId,config,binding,c
  return{
  async tick(){
   const g=await binding.review().catch(()=>({configured:false}));if(!g.configured||!g.whatsappStartedAt||Date.parse(g.whatsappExpiresAt)<=clock())return{worked:false,reason:'owner_customer_test_held'};
-  let rows=await held(g);if(!rows.length)return{worked:false};const stateId=g.testRunId?STATE+'_'+g.testRunId:STATE;let state=await storage.getAutonomyTask(stateId,ownerId);
+  const stateId=g.testRunId?STATE+'_'+g.testRunId:STATE;let state=await storage.getAutonomyTask(stateId,ownerId);if(state){const update=await outcomes.tick(state.metadata,g);if(update.worked)return update;}
+  let rows=await held(g);if(!rows.length)return{worked:false};
   if(!state)state=await storage.createAutonomyTask({id:stateId,ownerId,projectId:'sharp-cuts-web',title:'Owner customer WhatsApp test',objective:'Fresh owner-only conversation; historical queue held.',taskType:'customer_test_conversation',maxRetries:0,maxSteps:1,metadata:{conversationId:'sharp-cuts-booking-preview-'+randomUUID(),proposalId:null,processed:[],latest:null}});
   if(state.metadata.processed.length>=20||state.metadata.stopped)return{worked:false,reason:'owner_test_limit_or_optout'};
   // A submitted calendar action is always reconciled before newer requests.
@@ -137,6 +140,6 @@ export function createOwnerCustomerBookingTest({storage,ownerId,config,binding,c
  async status(){const g=await binding.review(),row=await storage.getAutonomyTask(g.testRunId?STATE+'_'+g.testRunId:STATE,ownerId),pending=[],history=[];
   if(g.configured&&g.whatsappStartedAt)for(const r of await held(g)){const ref=hash(r.messageSid),t=await taskFor(r);pending.push({recordRef:ref,receivedAt:r.createdAt,state:t?.metadata.state||'queued',reason:t?.metadata.reason||null,startedAt:t?.metadata.startedAt||null,proposalId:t?.metadata.response?.proposalId||null,jobId:t?.metadata.response?.jobId||null,plan:t?.metadata.response?.plan||null});}
   for(const ref of(row?.metadata.processed||[]).slice(-20)){const t=await storage.getAutonomyTask('owner_customer_wa_turn_'+ref,ownerId);if(t){const events=await deliveryEvidence(storage,ownerId,t.metadata.result?.providerMessageId),delivered=events.filter(e=>['delivered','read'].includes(e.metadata.providerStatus)).sort((a,b)=>Date.parse(a.createdAt)-Date.parse(b.createdAt))[0];history.push({recordRef:ref,state:t.metadata.state,receivedAt:t.metadata.receivedAt||null,startedAt:t.metadata.startedAt,interpretedAt:t.metadata.interpretedAt||null,submittedAt:t.metadata.submittedAt||null,timing:{...t.metadata.timing,deliveryCallbackMs:delivered&&t.metadata.submittedAt?Math.max(0,Date.parse(delivered.createdAt)-Date.parse(t.metadata.submittedAt)):null},deliveryEvidence:delivered?{status:delivered.metadata.providerStatus,callbackReceivedAt:delivered.createdAt}:null,plan:t.metadata.response?.plan||null});}}
-  return{testRunId:g.testRunId||null,closed:!!g.whatsappClosedAt,...(row?.metadata||{processed:[],latest:null,proposalId:null}),pending,history};}
+  return{testRunId:g.testRunId||null,closed:!!g.whatsappClosedAt,...(row?.metadata||{processed:[],latest:null,proposalId:null}),pending,history,outcomeUpdates:await outcomes.report(row?.metadata||{},g)};}
  };
 }
