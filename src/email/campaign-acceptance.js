@@ -16,14 +16,19 @@ const held=c=>c?.status==='DRAFT'&&!c.schedule_time&&!c.sent_time&&c.sent_count=
 const groups=c=>(c?.campaign_groups||[]).map(g=>typeof g==='string'?g:g.id);
 export function createCampaignAcceptanceTransport(request){
  async function source(){
-  const [original,members]=await Promise.all([request('/campaigns/'+SOURCE),request('/groups/'+OWNER_GROUP+'/subscribers')]);
-  const a=original.data,rows=members.data||[];
+  const [original,members,optOut]=await Promise.all([request('/campaigns/'+SOURCE),request('/groups/'+OWNER_GROUP+'/subscribers'),request('/subscribers/'+encodeURIComponent(OPTED_OUT)).catch(error=>({error:{code:error.code||'subscriber_read_failed',httpStatus:error.upstreamStatus||null}}))]);
+  const a=original.data,rows=Array.isArray(members.data)?members.data:[],globalGmail=optOut.data;
+  const total=Number(members.meta?.total),complete=Number.isInteger(total)&&total===rows.length&&(members.links?.next===null||(members.links?.next===undefined&&Number(members.meta?.current_page)===1&&Number(members.meta?.last_page)===1));
+  const expectedGroup=rows.length===2?RECIPIENTS:OWNER_RECIPIENTS;
+  const groupGmail=rows.find(x=>x.email?.toLowerCase()===OPTED_OUT);
+  const safeRow=row=>({email:row.email.toLowerCase(),emailStatus:typeof row.status?.email==='string'?row.status.email.slice(0,40):null,bounced:Boolean(row.bounced_at),unsubscribedAt:row.unsubscribed_at&&Number.isFinite(Date.parse(row.unsubscribed_at))?new Date(row.unsubscribed_at).toISOString():null});
+  const audienceEvidence={groupId:OWNER_GROUP,total:Number.isInteger(total)?total:null,returned:rows.length,complete,hasNextPage:Boolean(members.links?.next),currentPage:members.meta?.current_page??null,lastPage:members.meta?.last_page??null,ownerRecords:rows.filter(row=>OWNER_RECIPIENTS.includes(row.email?.toLowerCase())).map(safeRow),unexpectedRecordCount:rows.filter(row=>!OWNER_RECIPIENTS.includes(row.email?.toLowerCase())).length,gmailGlobal:globalGmail?.email?.toLowerCase()===OPTED_OUT?safeRow(globalGmail):{verified:false,error:optOut.error||null},readOnly:true};
   const checks={originalHeld:a?.id===SOURCE&&held(a),originalAudience:JSON.stringify(groups(a))===JSON.stringify(['b8xDkj'])&&!a.send_to_all&&!a.segments?.length,
    branded:a?.from==='Sharp Cuts'&&a?.reply_to==='info@sharpcuts.uk'&&[a?.title,a?.subject,a?.preheader,html(a)].every(x=>typeof x==='string'&&!/\bnova\b/i.test(x))&&html(a).includes('Book now')&&html(a).includes('Book through WhatsApp'),
-   exactRecipients:members.meta?.total===3&&members.links?.next===null&&rows.length===3&&JSON.stringify(rows.map(x=>x.email?.toLowerCase()).sort())===JSON.stringify(OWNER_RECIPIENTS)&&rows.filter(x=>x.email?.toLowerCase()!==OPTED_OUT).every(x=>x.status?.email==='active'&&!x.bounced_at&&!x.unsubscribed_at),
-   gmailOptOutPreserved:rows.some(x=>x.email?.toLowerCase()===OPTED_OUT&&x.status?.email==='unsubscribed'),
+   exactRecipients:complete&&[2,3].includes(rows.length)&&JSON.stringify(rows.map(x=>x.email?.toLowerCase()).sort())===JSON.stringify(expectedGroup)&&rows.filter(x=>x.email?.toLowerCase()!==OPTED_OUT).every(x=>x.status?.email==='active'&&!x.bounced_at&&!x.unsubscribed_at),
+   gmailOptOutPreserved:globalGmail?.email?.toLowerCase()===OPTED_OUT&&globalGmail.status?.email==='unsubscribed'&&(!groupGmail||groupGmail.status?.email==='unsubscribed'),
    noFollowup:a?.auto_followup_active===false||a?.auto_followup_active===0};
-  return{a,checks,ready:Object.values(checks).every(Boolean)};
+  return{a,checks,audienceEvidence,ready:Object.values(checks).every(Boolean)};
  }
  async function inspect(campaignId){
   if(campaignId===SOURCE||!/^[A-Za-z0-9]{2,30}$/.test(campaignId||''))throw fail('owner_test_campaign_required');
@@ -31,10 +36,10 @@ export function createCampaignAcceptanceTransport(request){
   const checks={...s.checks,isolatedDraft:b?.id===campaignId&&held(b),exactGroup:JSON.stringify(groups(b))===JSON.stringify([OWNER_GROUP])&&!b.send_to_all&&!b.segments?.length&&b.recipient_count===2,
    sameCreative:comparable(s.a)===comparable(b)&&['subject','preheader','from','reply_to'].every(k=>s.a[k]===b[k]),noTestFollowup:b?.auto_followup_active===false||b?.auto_followup_active===0,providerReady:Array.isArray(validation.errors)&&validation.errors.length===0,
    directLinks:(s.a?.disable_click_tracking===true||s.a?.disable_click_tracking===1)&&(b?.disable_click_tracking===true||b?.disable_click_tracking===1)};
-  return{ready:Object.values(checks).every(Boolean),checks,campaignId,originalCampaignId:SOURCE,creativeHash:hash(html(b)),originalStatus:s.a?.status,originalSubmitted:s.a?.sent_count,testStatus:b?.status,testSubmitted:b?.sent_count,recipients:RECIPIENTS,excluded:[{email:OPTED_OUT,reason:'Existing test unsubscribe preserved'}],subject:b?.subject,tracking:{original:s.a?.disable_click_tracking??null,test:b?.disable_click_tracking??null},errors:(validation.errors||[]).map(x=>String(x.title).slice(0,180)),checkedAt:new Date().toISOString()};
+  return{ready:Object.values(checks).every(Boolean),checks,audienceEvidence:s.audienceEvidence,campaignId,originalCampaignId:SOURCE,creativeHash:hash(html(b)),originalStatus:s.a?.status,originalSubmitted:s.a?.sent_count,testStatus:b?.status,testSubmitted:b?.sent_count,recipients:RECIPIENTS,excluded:[{email:OPTED_OUT,reason:'Existing test unsubscribe preserved'}],subject:b?.subject,tracking:{original:s.a?.disable_click_tracking??null,test:b?.disable_click_tracking??null},errors:(validation.errors||[]).map(x=>String(x.title).slice(0,180)),checkedAt:new Date().toISOString()};
  }
  return{
-  async inspectAcceptanceSource(){const s=await source();return{ready:s.ready,checks:s.checks,originalCampaignId:SOURCE,creativeHash:hash(html(s.a)),recipients:RECIPIENTS,excluded:[{email:OPTED_OUT,reason:'Existing test unsubscribe preserved'}]};},
+  async inspectAcceptanceSource(){const s=await source();return{ready:s.ready,checks:s.checks,audienceEvidence:s.audienceEvidence,originalCampaignId:SOURCE,creativeHash:hash(html(s.a)),recipients:RECIPIENTS,excluded:[{email:OPTED_OUT,reason:'Existing test unsubscribe preserved'}]};},
   async prepareAcceptance({idempotencyKey}){
    if(!/^owner_acceptance_20261218r2_[a-f0-9]{64}-prepare$/.test(idempotencyKey||''))throw fail('owner_acceptance_authority_required');
    const s=await source();if(!s.ready)throw fail('owner_acceptance_source_not_ready');

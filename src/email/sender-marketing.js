@@ -74,7 +74,7 @@ export function createSenderMarketingClient({config,fetchImpl=globalThis.fetch,t
   if(typeof fetchImpl!=="function")throw new TypeError("fetchImpl is required.");
   const request=async(path,{method="GET",body,signal,idempotencyKey,diagnostic=false,ownerAcceptance=false}={})=>{
     const allowed = method==="GET"
-      ? /^\/(?:groups(?:\?limit=1|\/bo0ppz\/subscribers)?|subscribers\?page=[1-9][0-9]{0,2}(?:&limit=100)?|campaigns(?:\/[A-Za-z0-9_-]{2,80}(?:\/(?:emails-sent|errors))?)?)$/.test(path)
+      ? /^\/(?:groups(?:\?limit=1|\/bo0ppz\/subscribers)?|subscribers\/novadigitalservicesuk%40gmail\.com|subscribers\?page=[1-9][0-9]{0,2}(?:&limit=100)?|campaigns(?:\/[A-Za-z0-9_-]{2,80}(?:\/(?:emails-sent|errors))?)?)$/.test(path)
       : method==="POST" && /^\/(?:groups|subscribers(?:\/groups\/[A-Za-z0-9_-]{2,80})?|campaigns(?:\/31jLLn\/send)?|message\/send)$/.test(path);
     const ownerSend = ownerAcceptance===true && method==="POST" && /^\/campaigns\/[A-Za-z0-9]{2,30}\/send$/.test(path) && path!=="/campaigns/J6P5lD/send";
     if(!allowed&&!ownerSend)throw new Error("Sender.net endpoint is not allowlisted.");
