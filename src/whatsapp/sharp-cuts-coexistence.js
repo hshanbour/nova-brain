@@ -1,3 +1,4 @@
+import {isDeepStrictEqual} from 'node:util';
 import {createCipheriv,createDecipheriv,createHash,createHmac,randomBytes,randomUUID,timingSafeEqual} from "node:crypto";
 import {createInMemoryStorage} from '../storage/in-memory-storage.js';
 import {retainDeliveryEvidence,deliveryEvidence,reconcileDeliveryEvidence} from './delivery-evidence.js';
@@ -232,7 +233,7 @@ export function createSharpCutsWhatsAppCoexistenceService({config,storage,ownerI
         reviewed=await storage.getWhatsAppMessage({ownerId,conversationId:`review_${CONVERSATION_PREFIX}${recordRef.slice(0,32)}`,messageId:`review-whatsapp-assistant-${recordRef.slice(0,40)}`});
         if(reviewed?.role!=='assistant'||hash(safeText(reviewed.content))!==approvedReplyHash)return{worked:false,sent:false,reason:'reviewed_reply_changed_or_missing'};
       }
-      if(interactive||bookingReply){const turn=await storage.getAutonomyTask('owner_customer_wa_turn_'+recordRef,ownerId);if(turn?.projectId!==PROJECT_ID||turn.metadata.state!=='ready'||turn.metadata.reply!==reviewed?.content||JSON.stringify(turn.metadata.interactive||null)!==JSON.stringify(interactive||null))return{worked:false,sent:false,reason:'customer_reply_binding_required'};}
+      if(interactive||bookingReply){const turn=await storage.getAutonomyTask('owner_customer_wa_turn_'+recordRef,ownerId);if(turn?.projectId!==PROJECT_ID||turn.metadata.state!=='ready'||turn.metadata.reply!==reviewed?.content||!isDeepStrictEqual(turn.metadata.interactive||null,interactive||null))return{worked:false,sent:false,reason:'customer_reply_binding_required'};}
       const claim=await storage.claimNextWhatsAppInbound({ownerId,workerId,leaseMs:LEASE_MS,conversationPrefix:CONVERSATION_PREFIX,messageSid:target?.messageSid||null});if(!claim)return{worked:false};
       try{
         const userMessageId=`whatsapp-user-${hash(claim.messageSid).slice(0,40)}`,assistantMessageId=`whatsapp-assistant-${hash(claim.messageSid).slice(0,40)}`,userMessage=await storage.getWhatsAppMessage({ownerId,conversationId:claim.conversationId,messageId:userMessageId});

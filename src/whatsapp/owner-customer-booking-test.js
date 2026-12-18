@@ -82,6 +82,10 @@ export function createOwnerCustomerBookingTest({storage,ownerId,config,binding,c
    }
    task=await patch(task,{state:'waiting',response,interpretedAt:stamp(),timing:{...task.metadata.timing,modelMs:response.timing?.modelMs||0}});if(response.proposalId)state=await patch(state,{proposalId:response.proposalId});
   }
+  // This exact failure occurs before claiming inbound or calling Gupshup.
+  // Resume only the saved identical reply after fixing its structural binding;
+  // provider rejections and uncertain submissions remain blocked.
+  if(task.metadata.state==='blocked'&&task.metadata.result?.reason==='customer_reply_binding_required'&&!task.metadata.result?.providerMessageId&&record.status==='queued')task=await patch(task,{state:'ready',reason:null});
   if(task.metadata.state==='interpreting'||task.metadata.state==='blocked')return{worked:false,reason:task.metadata.reason||'turn_needs_reconciliation'};
   let reply=task.metadata.reply,interactive=task.metadata.interactive||null,offer=null;let r=task.metadata.response;
   if(!reply&&r.proposalId){

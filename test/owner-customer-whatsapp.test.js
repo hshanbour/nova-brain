@@ -8,8 +8,9 @@ import {createFreshaOperations} from '../src/booking/fresha-operations.js';
 import {createFreshaBookingWorkflow} from '../src/booking/fresha-booking-workflow.js';
 const H=s=>createHash('sha256').update(s).digest('hex');
 const owner='owner',number='447700900001',cloud={workerId:'fresha-cloud-fixture',connection:{state:'business_visible',localOnly:false}};
-async function setup(){
- let now=Date.parse('2026-12-04T20:00:00Z');const clock=()=>now,storage=createInMemoryStorage({clock:()=>new Date(now)});await storage.initialize({owner:{id:owner},projects:[{id:'sharp-cuts-web',name:'Synthetic'}]});
+const reorder=x=>Array.isArray(x)?x.map(reorder):x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,reorder(x[k])])):x;
+async function setup(jsonb=false){
+ let now=Date.parse('2026-12-04T20:00:00Z');const clock=()=>now,base=createInMemoryStorage({clock:()=>new Date(now)}),storage=jsonb?{...base,getAutonomyTask:async(...a)=>{const r=await base.getAutonomyTask(...a);return r?.metadata?.interactive?{...r,metadata:{...r.metadata,interactive:reorder(r.metadata.interactive)}}:r;}}:base;await storage.initialize({owner:{id:owner},projects:[{id:'sharp-cuts-web',name:'Synthetic'}]});
  const config={sharpCutsWhatsApp:{configured:true,receiveEnabled:true,executionEnabled:false,sendEnabled:false,provider:'gupshup_coexistence',mode:'draft_only',number:'+441582510565',appId:'test-app',appName:'Test',phoneNumberId:'test-phone',webhookToken:'test-token',identityKeyBytes:randomBytes(32),apiKey:'not-real',testRecipients:[]}};
  const incoming=createSharpCutsWhatsAppCoexistenceService({config,storage,ownerId:owner,novaTurn:async()=>{throw Error('ordinary queue must stay held');}});
  async function receive(id,body,{from=number,button=null,timestamp=String(Math.floor(now/1000))}={}){await incoming.receive({gs_app_id:'test-app',entry:[{changes:[{field:'messages',value:{messaging_product:'whatsapp',metadata:{phone_number_id:'test-phone'},messages:[{id,from,timestamp,...(button?{type:'interactive',interactive:{button_reply:{id:button,title:body}}}:{type:'text',text:{body}})}]}}]}]},'Bearer test-token');}
@@ -71,4 +72,10 @@ test('explicit owner test restriction rejects a different service or slot withou
 
 test('unavailable named-barber preparation falls back to live alternatives, not a write',async()=>{
  const f=await setup();await f.receive('named-full-slot','Haircut no beard with Hamood 5th Dec 12 pm');f.advance();await f.service.tick();const j=await f.operations.next(cloud);assert.equal(j.operation,'booking_prepare');await f.operations.complete({...j,workerId:cloud.workerId,result:{state:'blocked',reason:'slot_unavailable_original_unchanged',submissionRecorded:false}});assert.equal((await f.service.tick()).waiting,true);const read=await f.operations.next(cloud);assert.equal(read.operation,'availability');await f.operations.complete({...read,workerId:cloud.workerId,result:{state:'availability_read',...read.request,times:['12:30 pm']}});const diagnostic=await f.service.tick();assert.equal(diagnostic.sent,true,JSON.stringify(diagnostic));assert.match(f.sent[0].text,/nearest with Hamood is 12:30 pm/);assert.equal((await f.binding.review()).rootProposalId,null);assert.equal((await f.operations.next(cloud)).worked,false);
+});
+
+
+test('database JSON key order does not reject a saved interactive offer',async()=>{
+ const f=await setup(true);
+ await f.receive('jsonb-order-message','Haircut no beard with Hamood 5th Dec 12 pm');f.advance();await f.service.tick();await f.finish();const sent=await f.service.tick();assert.equal(sent.sent,true,JSON.stringify(sent));assert.equal(f.sent[0].type,'quick_reply');
 });
