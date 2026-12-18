@@ -127,7 +127,7 @@ export function createFreshaBookingWorkflow({storage,ownerId,operations,ownerCus
         if(job.operation!=='booking_reconcile'||job.result?.reason!=='no_provider_submission_recorded'||job.result.submissionRecorded!==false)throw fail('no_submission_reconciliation_required');
         // One further, explicitly requested recovery for the retained-form
         // repair. This is not an automatic retry and cannot bypass reconciliation.
-        const attempt=m.recoveryCommitJobId?(m.recoveryAttempt||1)+1:1;if(attempt>4)throw fail('booking_recovery_limit_reached');
+        const attempt=m.recoveryPrepareJobId?(m.recoveryAttempt||1)+1:1;if(attempt>4)throw fail('booking_recovery_limit_reached');
         const read=await operations.enqueueBooking({operation:'booking_prepare',request:{proposalId:t.id,action:m.action,details:m.details,original:m.original,testOnly:true},requestId:t.id+':confirmed-recovery:'+attempt+':prepare'},principal);
         return view(await patch(t,{recoveryAttempt:attempt,recoveryHistory:m.recoveryCommitJobId?[...(m.recoveryHistory||[]),{commitJobId:m.recoveryCommitJobId,reconcileJobId:job.id}]:m.recoveryHistory||[],recoveryReconcileJobId:job.id,recoveryPrepareJobId:read.id,recoveryCommitJobId:null,recoveryExpiresAt:null,jobId:read.id}));
       }

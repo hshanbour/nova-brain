@@ -13,6 +13,21 @@ async function fixture(){
  return{storage,operations,workflow,advance(ms){now+=ms;}};
 }
 const input={testOnly:true,service:'Haircut',barber:'Hamood',date:'2026-12-05',time:'11:00 am',requestId:'fixture-booking-proposal'};
+test('explicit repair after failed recovery preparation gets a new bounded read job, never another root or Save',async()=>{
+ const f=await fixture(),p=await prepared(f);
+ await f.workflow.confirm({proposalId:p.id,confirmation:p.confirmation,approval:'ONE_ISOLATED_WALK_IN_NO_MESSAGES'});
+ const commit=await f.operations.next(cloud);await f.operations.complete({...commit,workerId:cloud.workerId,result:{state:'blocked',reason:'fresha_business_check_temporarily_unavailable',submissionRecorded:false}});
+ let prior;
+ for(let n=1;n<=4;n++){
+  await f.workflow.reconcile(p.id);const rec=await f.operations.next(cloud);await f.operations.complete({...rec,workerId:cloud.workerId,result:{state:'blocked',reason:'no_provider_submission_recorded',submissionRecorded:false}});
+  const recovery=await f.workflow.recoverBeforeSubmission(p.id);assert.notEqual(recovery.jobId,prior);prior=recovery.jobId;
+  const read=await f.operations.next(cloud);assert.equal(read.operation,'booking_prepare');assert.equal(read.request.proposalId,p.id);assert.deepEqual(read.request.details,p.details);
+  await f.operations.complete({...read,workerId:cloud.workerId,result:{state:'blocked',reason:'provider_customer_available_times_needs_inspection',submissionRecorded:false}});
+  await f.workflow.advanceConfirmed(p.id);assert.equal((await f.operations.next(cloud)).worked,false);
+ }
+ await f.workflow.reconcile(p.id);const rec=await f.operations.next(cloud);await f.operations.complete({...rec,workerId:cloud.workerId,result:{state:'blocked',reason:'no_provider_submission_recorded',submissionRecorded:false}});
+ await assert.rejects(f.workflow.recoverBeforeSubmission(p.id),{code:'booking_recovery_limit_reached'});
+});
 async function prepared(f){const p=await f.workflow.prepare(input),j=await f.operations.next(cloud);assert.equal(j.operation,'booking_prepare');await f.operations.complete({...j,workerId:cloud.workerId,result:{state:'booking_prepared',proposalId:p.id,action:p.action,...p.details,walkIn:true,notifications:false,customerCreated:false}});return f.workflow.confirmation(p.id);}
 test('London conversion handles winter and summer and rejects ambiguous clocks',()=>{assert.equal(londonSlot('2026-12-05','11:00 am'),'2026-12-05T11:00:00.000Z');assert.equal(londonSlot('2027-06-05','11:00 am'),'2027-06-05T10:00:00.000Z');assert.throws(()=>londonSlot('2027-10-31','1:30 am'));assert.throws(()=>londonSlot('2027-03-28','1:30 am'));assert.throws(()=>londonSlot('2026-12-32','11:00 am'));});
 test('claimed WhatsApp identity or appointment reference is not ownership',()=>{assert.throws(()=>bookingPrincipal({kind:'whatsapp',contactId:'a'.repeat(64)}));assert.throws(()=>assertSameBooking({appointmentId:'12345',customerRef:'a'},{appointmentId:'12345',customerRef:'b'}));});
