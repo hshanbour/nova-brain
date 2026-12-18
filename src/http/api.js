@@ -2684,6 +2684,14 @@ export function createApi({
           response.setHeader('Cache-Control','no-store');response.setHeader('Referrer-Policy','no-referrer');response.setHeader('Content-Type','text/html; charset=utf-8');response.setHeader('Content-Security-Policy',`default-src 'none'; script-src 'sha256-${createHash('sha256').update(script).digest('base64')}'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'`);
           response.end(`<!doctype html><title>Sharp Cuts controlled reply</title><h1>One approved WhatsApp test reply</h1><p>This sends only the displayed reply to the approved test recipient. Historical work and automatic replies remain held. Submitted does not mean delivered.</p><pre>Loading persisted draft…</pre><button disabled>Send this one approved reply</button><script>${script}</script>`);return;
         }
+        if(pathname==='/api/business-automation/sharp-cuts/whatsapp/intake-review'){
+          if(!connectedPreview||!authorizeConsole||!sharpCutsWhatsAppService){sendJson(response,403,{error:'Authenticated original Preview required.'});return;}
+          if(request.method!=='GET'){sendJson(response,405,{error:'This incident review is read-only.'});return;}
+          await ready();response.setHeader('Cache-Control','no-store');response.setHeader('Referrer-Policy','no-referrer');
+          const options={offset:Number(url.searchParams.get('offset')||0),limit:Number(url.searchParams.get('limit')||100)};if(url.searchParams.has('since'))options.since=url.searchParams.get('since');
+          const [review,configuration]=await Promise.all([sharpCutsWhatsAppService.intakeReview(options),sharpCutsWhatsAppService.status()]);
+          sendJson(response,200,{...review,configuration,dispatchHold:'connected_preview_recovery_hold'});return;
+        }
         if(request.method==='GET'&&pathname==='/api/business-automation/sharp-cuts/whatsapp/delivery-review'){
           if(!connectedPreview||!authorizeConsole){sendJson(response,403,{error:'Authenticated original Preview required.'});return;}
           await ready();response.setHeader('Cache-Control','no-store');

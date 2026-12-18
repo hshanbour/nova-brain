@@ -302,3 +302,16 @@ test('redelivery repairs interrupted receipt and the generic worker cannot claim
   assert.equal((await storage.listMessages(record.conversationId,OWNER)).length,1);
   assert.equal(await storage.claimNextWhatsAppInbound({ownerId:OWNER,workerId:'generic',leaseMs:1000}),null);
 });
+
+test('read-only intake review counts all recent records, paginates beyond twenty and never leases or sends',async()=>{
+ const {storage,service,calls}=await fixture();
+ for(let i=0;i<25;i++)await service.receive(payload('Synthetic booking request '+i,'wamid.audit-'+String(i).padStart(3,'0')),'Bearer '+TOKEN);
+ const before=await storage.listHeldWhatsAppInbound(OWNER,'whatsapp_sharp-cuts-web_',{limit:200});
+ const a=await service.intakeReview({limit:20});assert.equal(a.total,25);assert.equal(a.contacts,1);assert.equal(a.byStatus.queued,25);assert.equal(a.records.length,20);assert.equal(a.nextOffset,20);
+ const b=await service.intakeReview({offset:a.nextOffset,limit:20});assert.equal(b.records.length,5);assert.equal(b.nextOffset,null);assert.equal(new Set([...a.records,...b.records].map(r=>r.recordRef)).size,25);
+ assert.equal(a.generalCustomerAutomationEnabled,false);assert.equal(a.catchUpSendingAllowed,false);assert.equal(a.existingCalendarReconciled,false);assert.match(a.apologyDraft,/https:\/\/www.fresha.com/);assert.ok(a.records.every(r=>r.attemptCount===0&&!r.providerSubmission&&!r.bookingReceipt&&r.contactHint.startsWith('…')));
+ assert.doesNotMatch(JSON.stringify(a),/contactCiphertext|447700900111|identityKey|apiKey/);
+ assert.deepEqual(await storage.listHeldWhatsAppInbound(OWNER,'whatsapp_sharp-cuts-web_',{limit:200}),before);assert.equal(calls.length,0);
+ assert.deepEqual((await storage.reviewProjectWhatsAppInbound('another-owner','whatsapp_sharp-cuts-web_',{since:new Date(Date.now()-86400000).toISOString()})).records,[]);
+ await assert.rejects(service.intakeReview({limit:201}),e=>e.code==='whatsapp_review_window_invalid');
+});

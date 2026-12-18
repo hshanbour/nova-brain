@@ -40,3 +40,17 @@ test('button token from an earlier offer cannot authorize changed details',async
 test('fresh test preserves verified identity but isolates history, fields and old approvals',async()=>{const f=await setup();await offer(f);const oldState=await f.service.status(),oldProposal=oldState.proposalId,oldConfirmation=await f.workflow.confirmation(oldProposal);await f.binding.closeWhatsApp();await f.binding.fresh({confirmation:'FRESH_OWNER_CUSTOMER_TEST',notificationsRestored:true});await assert.rejects(()=>f.workflow.confirm({proposalId:oldProposal,confirmation:oldConfirmation.confirmation,approval:'ONE_OWNER_CUSTOMER_TEST'}),{code:'customer_test_offer_superseded'});assert.equal((await f.service.status()).proposalId,null);assert.equal((await f.binding.review()).customer.id,'99001122');await f.binding.activateWhatsApp();f.advance();await f.receive('fresh-first-natural-message','Hello, could I book?');f.advance();await f.service.tick();assert.equal(f.sent.at(-1).text,'How can I help?');assert.equal((await f.operations.next(cloud)).worked,false);assert.equal((await f.binding.review()).rootProposalId,null);assert.notEqual((await f.service.status()).conversationId,oldState.conversationId);});
 test('fresh reset refuses an existing submitted booking',async()=>{const f=await setup();await offer(f);f.advance();await f.receive('customer-confirm-real','Confirm');f.advance();await f.service.tick();await f.binding.closeWhatsApp();await assert.rejects(()=>f.binding.fresh({confirmation:'FRESH_OWNER_CUSTOMER_TEST',notificationsRestored:true}),{code:'existing_test_requires_calendar_reconciliation'});});
 test('natural unambiguous agreement uses model interpretation and exact current offer',async()=>{const f=await setup();await offer(f);f.model.generate=async()=>({message:JSON.stringify({intent:'confirm',reply:'Yes',explicitConfirmation:true,clearFields:[],service:'',barber:'',date:'',time:''})});f.advance();await f.receive('customer-natural-agreement','That sounds great, please book it for me');f.advance();assert.equal((await f.service.tick()).waiting,true);const j=await f.finish();assert.equal(j.operation,'booking_commit');});
+
+test('held historical/customer traffic cannot starve a fresh authorised owner turn beyond the first 20 records',async()=>{
+ const f=await setup(),ids=[];
+ for(let i=0;i<35;i++){const id='unrelated-held-message-'+i;ids.push(id);await f.receive(id,'Customer booking request',{from:'447700900002'});f.advance(10);}
+ const before=await Promise.all(ids.map(id=>f.storage.getWhatsAppInbound(id,owner)));
+ assert.equal((await f.storage.listHeldWhatsAppInbound(owner,'whatsapp_sharp-cuts-web_')).length,20);
+ const payload=await offer(f);
+ assert.equal(f.sent.length,1);assert.equal(payload.type,'quick_reply');assert.match(payload.content.text,/12:00 pm with Hamood/);
+ assert.deepEqual(await Promise.all(ids.map(id=>f.storage.getWhatsAppInbound(id,owner))),before);
+ f.advance();await f.receive('customer-overflow-confirm','Confirm',{button:payload.options[0].postbackText});f.advance();
+ assert.equal((await f.service.tick()).waiting,true);await f.finish();assert.equal((await f.service.tick()).sent,true);
+ assert.match(f.sent.at(-1).text,/Reference: 99112233/);assert.equal((await f.service.tick()).worked,false);
+ assert.deepEqual(await Promise.all(ids.map(id=>f.storage.getWhatsAppInbound(id,owner))),before);
+});

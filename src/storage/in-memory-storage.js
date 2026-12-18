@@ -1178,7 +1178,11 @@ export function createInMemoryStorage({ clock = () => new Date() } = {}) {
     async listProjectWhatsAppOutbound(ownerId,conversationPrefix){
       return copy([...whatsappOutboundMessages.values()].filter(row=>row.ownerId===ownerId&&whatsappInboundMessages.get(row.inboundSid)?.conversationId.startsWith(conversationPrefix)).sort((a,b)=>b.createdAt.localeCompare(a.createdAt)).slice(0,20));
     },
-    async listHeldWhatsAppInbound(ownerId, conversationPrefix) { return copy([...whatsappInboundMessages.values()].filter(row=>row.ownerId===ownerId&&row.conversationId.startsWith(conversationPrefix)&&row.status==='queued'&&!row.leaseToken).sort((a,b)=>String(a.createdAt).localeCompare(String(b.createdAt))).slice(0,20)); },
+    async reviewProjectWhatsAppInbound(ownerId,conversationPrefix,{since,limit=100,offset=0}={}) {
+      const rows=[...whatsappInboundMessages.values()].filter(r=>r.ownerId===ownerId&&r.conversationId.startsWith(conversationPrefix)&&Date.parse(r.createdAt)>=Date.parse(since)).sort((a,b)=>b.createdAt.localeCompare(a.createdAt)||a.messageSid.localeCompare(b.messageSid));
+      return {total:rows.length,contacts:new Set(rows.map(r=>r.contactId)).size,byStatus:rows.reduce((a,r)=>(a[r.status]=(a[r.status]||0)+1,a),{}),records:copy(rows.slice(offset,offset+limit))};
+    },
+    async listHeldWhatsAppInbound(ownerId, conversationPrefix, {contactId=null,since=null,limit=20}={}) { return copy([...whatsappInboundMessages.values()].filter(row=>row.ownerId===ownerId&&row.conversationId.startsWith(conversationPrefix)&&row.status==='queued'&&!row.leaseToken&&(!contactId||row.contactId===contactId)&&(!since||Date.parse(row.createdAt)>=Date.parse(since))).sort((a,b)=>String(a.createdAt).localeCompare(String(b.createdAt))||a.messageSid.localeCompare(b.messageSid)).slice(0,Math.min(200,Math.max(1,Number(limit)||20)))); },
     async getWhatsAppInbound(messageSid, ownerId) { const value = whatsappInboundMessages.get(messageSid); return copy(value?.ownerId === ownerId ? value : null); },
     async getWhatsAppOutbound(inboundSid, ownerId) { const value = whatsappOutboundMessages.get(inboundSid); return copy(value?.ownerId === ownerId ? value : null); },
     async createSocialContent(input){if(socialContent.has(input.id))throw Object.assign(new Error("Social content already exists."),{code:"23505"});const timestamp=now(clock),record={...copy(input),approvedHash:null,createdAt:timestamp,updatedAt:timestamp};socialContent.set(record.id,record);return copy(record);},
