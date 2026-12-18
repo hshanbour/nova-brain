@@ -1,6 +1,6 @@
 // Dated mailbox observations by Codex, distinct from provider status.
 export const SHARP_CUTS_LAUNCH_EVIDENCE=Object.freeze({
-  "checkedAt": "2026-12-18T14:38:00Z",
+  "checkedAt": "2026-12-18T14:40:00Z",
   "campaignId": "J6P5lD",
   "method": "18 December: Nova prepared real-route owner copy 2kGJ3z from J6P5lD and submitted it through the signed-in email controls at 14:27:57 GMT. Sender accepted in 1,035 ms. No local worker was used. Stored Nova receipts and Sender records corroborate this; the Vercel log connector returned no entries for that window.",
   "placements": [
@@ -19,7 +19,7 @@ export const SHARP_CUTS_LAUNCH_EVIDENCE=Object.freeze({
     {
       "provider": "Outlook",
       "result": "Pending — not found",
-      "observedAt": "2026-12-18T14:33:00Z",
+      "observedAt": "2026-12-18T14:39:00Z",
       "note": "New copy not found in all-folder search. Sender reports 2 delivered, 3 submitted, no bounce shown. Older copy 31jLLn was found in Inbox with 10 December 21:13 receipt time; this does not prove today’s delivery."
     }
   ],
