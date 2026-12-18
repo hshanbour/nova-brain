@@ -55,6 +55,16 @@ export function createFreshaBookingWorkflow({storage,ownerId,operations,ownerCus
     },
     async latestCustomerReceipt(appointmentId){if(!ownerCustomerTest)return null;const g=await ownerCustomerTest.review();if(!g.configured||g.appointmentId!==appointmentId||!g.currentProposalId)return null;const t=await owned(g.currentProposalId,{kind:"owner_preview"});return t.metadata.receipt||null;},
     async review(id,principal={kind:'owner_preview'}){const t=await current(await owned(id,principal),principal);const job=t.metadata.jobId?await operations.result(t.metadata.jobId,principal):null;return{...view(t),receipt:t.metadata.receipt||null,job};},
+    async restoreNotifications(id,principal={kind:'owner_preview'}){
+      const t=await current(await owned(id,principal),principal),m=t.metadata;
+      if(!m.receipt?.customer||m.state!=='verified'||m.receipt.cancelled!==true||m.action!=='cancel')throw fail('verified_customer_cancellation_required');
+      const old=m.restorationJobId?await operations.result(m.restorationJobId,principal):null;
+      if(old&&(['queued','running'].includes(old.status)||old.result?.state==='notifications_verified'&&old.result.restorePending===false))return old;
+      // Explicit recovery of idempotent settings restoration only. Keep the
+      // failed receipt, and bind the fresh-test gate to the recovered receipt.
+      const job=await operations.notifications(await ownerCustomerTest.notificationScope('restore'),{requestId:t.id+':cancel-restore:after:'+(old?.id||'none')});
+      await patch(t,{restorationJobId:job.id});return job;
+    },
     async confirm({proposalId,confirmation,approval},principal={kind:'owner_preview'}) {
       let t=await current(await owned(proposalId,principal),principal),m=t.metadata;
       if(m.details.customer&&ownerCustomerTest?.assertActive)await ownerCustomerTest.assertActive(m.details.customer);
