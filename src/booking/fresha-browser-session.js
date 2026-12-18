@@ -39,7 +39,7 @@ export async function startFreshaBrowserSession({root,repositoryRoot,chromium,ch
   try {
     await mkdir(join(dir,'profile'),{recursive:true,mode:0o700});
     context=await chromium.launchPersistentContext(join(dir,'profile'),{
-      ...(executablePath?{executablePath}:{channel}),headless,viewport:null,acceptDownloads:false,
+      ...(executablePath?{executablePath}:{channel}),headless,viewport:headless?{width:1280,height:850}:null,acceptDownloads:false,
       // Keep the browser sandbox enabled. No remote-debugging port, extensions,
       // credential export, traces or screen recordings.
       chromiumSandbox:true,args:['--disable-background-networking','--disable-sync'],

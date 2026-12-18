@@ -40,7 +40,7 @@ export async function verifyCancellationControls(dialog,{customer=false}={}){
 // profile volume. A lost response never licenses a second click on Save.
 export function createFreshaBookingBrowser({context,root,verifyBusiness,clock=Date.now,telemetry}){
  const dir=join(root,'booking-journal');let stage='starting',timing;const mark=name=>{timing?.mark(name);return name;};const network=new WeakMap(),preparedPages=new Map();
- function retain(id,fingerprint,p){for(const [key,value] of preparedPages){clearTimeout(value.timer);value.p.close().catch(()=>{});preparedPages.delete(key);}const entry={p,fingerprint,expires:clock()+10*60000};entry.timer=setTimeout(()=>{if(preparedPages.get(id)===entry){preparedPages.delete(id);p.close().catch(()=>{});}},10*60000);entry.timer.unref?.();preparedPages.set(id,entry);}
+ function retain(id,fingerprint,p,extra={}){for(const [key,value] of preparedPages){clearTimeout(value.timer);value.p.close().catch(()=>{});preparedPages.delete(key);}const lifetime=extra.beforeIds?120000:10*60000;const entry={p,fingerprint,...extra,expires:clock()+lifetime};entry.timer=setTimeout(()=>{if(preparedPages.get(id)===entry){preparedPages.delete(id);p.close().catch(()=>{});}},lifetime);entry.timer.unref?.();preparedPages.set(id,entry);}
  function observe(p){if(network.has(p)||!p.on)return;const errors=[],pending=new Map();network.set(p,{errors,pending});const info=r=>{try{return{host:new URL(r.url()).hostname,type:r.resourceType()};}catch{return{type:'unknown'};}};p.on('request',r=>pending.set(r,{...info(r),at:clock()}));p.on('requestfinished',r=>pending.delete(r));p.on('requestfailed',r=>{pending.delete(r);errors.push({...info(r),failure:r.failure()?.errorText?.slice(0,100)});if(errors.length>20)errors.shift();});p.on('response',r=>{if(r.status()>=400){errors.push({...info(r.request()),status:r.status()});if(errors.length>20)errors.shift();}});}
  async function load(id){if(!/^fresha_proposal_[a-f0-9]{40}$/.test(id||''))throw Error('invalid_proposal_id');try{return JSON.parse(await readFile(join(dir,id+'.json'),'utf8'));}catch(e){if(e.code==='ENOENT')return null;throw e;}}
  async function save(id,data){await mkdir(dir,{recursive:true,mode:0o700});const path=join(dir,id+'.json');await writeFile(path+'.tmp',JSON.stringify(data),{mode:0o600});await rename(path+'.tmp',path);}
@@ -137,14 +137,23 @@ export function createFreshaBookingBrowser({context,root,verifyBusiness,clock=Da
   if(operation==='booking_commit'&&q.details.customer){stage=mark('notification_preflight');notificationSafety=await verifyEmailOnlyNotifications(context,q.details.customer,clock);}
   if(q.action!=='cancel'&&Date.parse(q.details.start)<clock()+60000)throw Error('booking_time_passed');
   if(q.action==='create'){
-   stage=mark('calendar');p=await open(q.details.date);stage=mark('calendar_baseline');await p.locator('[id^="calendar-event-booking-"]').first().waitFor();const beforeIds=await p.locator('[id^="calendar-event-booking-"]').evaluateAll(es=>es.map(e=>e.id));
+   // Reuse only the exact, recent unsaved form that Fresha already prepared.
+   // Rebuilding it doubled expensive navigation on the shared cloud CPU. The
+   // fingerprint, short lifetime, live form conflicts and notification check
+   // still fence Save; a process restart simply falls back to fresh preparation.
+   let held=operation==='booking_commit'?preparedPages.get(q.proposalId):null;
+   if(held){preparedPages.delete(q.proposalId);clearTimeout(held.timer);p=held.p;if(held.fingerprint!==fingerprint)throw Error('prepared_page_binding_expired');if(held.expires<=clock()){await p.close();p=null;held=null;}}
+   let beforeIds;
+   if(held){stage=mark('prepared_form_resume');await p.bringToFront();beforeIds=held.beforeIds;}
+   else{stage=mark('calendar');p=await open(q.details.date);stage=mark('calendar_baseline');await p.locator('[id^="calendar-event-booking-"]').first().waitFor();beforeIds=await p.locator('[id^="calendar-event-booking-"]').evaluateAll(es=>es.map(e=>e.id));}
    // Empty/loading calendars are not a safe baseline for duplicate reconciliation.
    if(!beforeIds.length)throw Error('calendar_baseline_not_loaded');
-   await available(p,q.details,{select:true});stage=mark('form_validation');const d=await validateForm(p,q.details);
+   if(!held)await available(p,q.details,{select:true});stage=mark('form_validation');const d=await validateForm(p,q.details);
    if(operation==='booking_prepare'){
     // An unsaved walk-in form has no selected customer. Retain its control
     // structure privately for adapting the client-selection UI, never logs.
     await writeFile(join(root,'booking-form-controls.txt'),await d.ariaSnapshot(),{mode:0o600});
+    retain(q.proposalId,fingerprint,p,{beforeIds});p=null;
     return{state:'booking_prepared',proposalId:q.proposalId,action:q.action,...q.details,walkIn:!q.details.customer,customerRef:q.details.customer?.id||null,notifications:q.details.customer?'provider_settings':false,customerCreated:false};
    }
    j={proposalId:q.proposalId,fingerprint,notificationSafety,details:q.details,beforeIds,attempted:true,submittedAt:new Date(clock()).toISOString()};await save(q.proposalId,j);
