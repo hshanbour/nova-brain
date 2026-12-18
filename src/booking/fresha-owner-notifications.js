@@ -31,6 +31,7 @@ export async function ownerNotifications(context,root,q,clock=Date.now){
    await d.getByRole('button',{name:'Save',exact:true}).click();await d.waitFor({state:'hidden'});d=await open();observed=await read(d);
    if(observed.text!==target.text||observed.whatsapp!==target.whatsapp||observed.email!==target.email)throw Error('notification_readback_failed');
   }
+  if(q.action==='suppress')await persist({...saved,verifiedAt:new Date(clock()).toISOString(),expiresAt:q.expiresAt,observed:{emailEnabled:observed.email,textEnabled:observed.text,whatsappEnabled:observed.whatsapp}});
   if(q.action==='restore'&&saved?.pending)await persist({...saved,pending:false,restoredAt:new Date(clock()).toISOString()});
   return{state:'notifications_verified',action:q.action,customerId:c.id,emailEnabled:observed.email,textEnabled:observed.text,whatsappEnabled:observed.whatsapp,restorePending:!!saved?.pending,observedAt:new Date(clock()).toISOString()};
  }catch(e){try{const u=new URL(p.url());await writeFile(join(root,'owner-notification-failure.json'),JSON.stringify({action:q.action,at:new Date(clock()).toISOString(),path:u.pathname,onExpectedOrigin:u.origin===ORIGIN,error:String(e.message).slice(0,1500)}),{mode:0o600});if(u.origin===ORIGIN&&u.pathname==='/clients/list/'+c.id+'/edit')await writeFile(join(root,'owner-notification-failure-controls.txt'),await p.getByRole('dialog',{name:'Edit client',exact:true}).filter({visible:true}).last().ariaSnapshot({timeout:2000}),{mode:0o600});}catch{}throw e;}finally{await p.close().catch(()=>{});}

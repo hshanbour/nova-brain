@@ -27,6 +27,16 @@ test('verified cancellation and restored settings retire the exact old grant, pr
  await assert.rejects(()=>f.binding.assertActive({id:r.customer.id,testRunId:'old-run'}),{code:'customer_test_offer_superseded'});
  await assert.rejects(()=>f.renew(),{code:'close_previous_test_first'});
 });
+
+for(const uncertain of [false,true])test('failed creation retirement requires exact no-Save journal reconciliation: '+uncertain,async()=>{
+ const f=await fixture();let grant=await f.storage.getAutonomyTask(ID,'owner');
+ await f.mutate(ID,m=>({...m,appointmentId:null,currentProposalId:null}));
+ const metadata={connectedExecution:'sharp_cuts_fresha_operations_v1',operation:'booking_reconcile',request:{proposalId:'root-proposal'},result:{state:uncertain?'uncertain':'blocked',reason:uncertain?'provider_readback_timeout':'no_provider_submission_recorded',submissionRecorded:uncertain}};
+ const job=await f.storage.createAutonomyTask({id:'no-save-proof',ownerId:'owner',projectId:'sharp-cuts-web',title:'Test',objective:'Test',taskType:'test',metadata});await f.storage.updateAutonomyTask(job.id,'owner',{status:'blocked'},job.stateVersion);
+ await f.storage.createAutonomyTask({id:'root-proposal',ownerId:'owner',projectId:'sharp-cuts-web',title:'Test',objective:'Test',taskType:'test',metadata:{connectedExecution:'sharp_cuts_booking_proposals_v1',state:'failed_before_submission',action:'create',details:{customer:{...grant.metadata.customer,testRunId:'old-run'}},noSubmissionJobId:job.id,restorationJobId:'restore'}});
+ if(uncertain)await assert.rejects(f.renew(),{code:'existing_test_requires_calendar_reconciliation'});
+ else{const fresh=await f.renew();assert.equal(fresh.rootProposalId,null);assert.notEqual(fresh.testRunId,'old-run');assert.ok(await f.storage.getAutonomyTask('no-save-proof','owner'));}
+});
 for(const [name,id,change] of [
  ['unconfirmed cancellation','cancel-proposal',m=>({...m,state:'submitted'})],
  ['different appointment','cancel-job',m=>({...m,result:{...m.result,appointmentId:'87654321'}})],

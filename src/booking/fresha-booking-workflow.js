@@ -12,7 +12,7 @@ export function createFreshaBookingWorkflow({storage,ownerId,operations,ownerCus
   async function store(id,metadata){try{return await storage.createAutonomyTask({id,ownerId,projectId:PROJECT,title:'Sharp Cuts exact booking proposal',objective:'Customer confirmation and provider read-back required; no messages.',taskType:'fresha_proposal',maxSteps:1,maxRetries:0,metadata:{connectedExecution:SCOPE,...metadata}});}catch(e){const prior=await get(id);if(!scoped(prior)||hash(prior.metadata)!==hash({connectedExecution:SCOPE,...metadata}))throw e;return prior;}}
   async function patch(t,metadata){const r=await storage.updateAutonomyTask(t.id,ownerId,{status:'completed',metadata:{...t.metadata,...metadata}},t.stateVersion);if(!r)throw fail('booking_proposal_changed');return r;}
   const view=t=>({id:t.id,action:t.metadata.action,details:t.metadata.details,original:t.metadata.original||null,state:t.metadata.state,expiresAt:t.metadata.expiresAt,jobId:t.metadata.jobId||null,testOnly:t.metadata.testOnly===true,confirmationRequired:true});
-  async function authority(m,expiresAt=m.expiresAt){return{kind:'isolated_owner_test',expiresAt,confirmation:m.confirmation,...(m.action==='create'&&m.details.customer&&ownerCustomerTest?.notificationScope?{notificationScope:await ownerCustomerTest.notificationScope('suppress')}:{})};}
+  async function authority(m,expiresAt=m.expiresAt){return{kind:'isolated_owner_test',expiresAt,confirmation:m.confirmation};}
   async function recordCustomerReceipt(t){
     const receipt=t.metadata.receipt;if(!receipt?.customer||!ownerCustomerTest)return t;
     await ownerCustomerTest.recordReceipt(t.id,receipt);
@@ -32,8 +32,47 @@ export function createFreshaBookingWorkflow({storage,ownerId,operations,ownerCus
     }
     return t;
   }
-  async function current(t,p){if(!t.metadata.jobId)return t;const job=await operations.result(t.metadata.jobId,p);if(job.result?.state==='booking_prepared'&&t.metadata.state==='preparing')return patch(t,{state:'awaiting_confirmation',providerEvidence:job.result,expiresAt:new Date(clock()+10*60000).toISOString()});if(job.result?.state==='booking_verified'&&(t.metadata.state!=='verified'||t.metadata.receipt?.observedAt!==job.result.observedAt))t=await patch(t,{state:'verified',receipt:job.result});return recordCustomerReceipt(t);}
+  async function restoreFailedCreate(t,job){
+    const m=t.metadata;if(m.action!=='create'||!m.details?.customer||m.receipt||!ownerCustomerTest?.notificationScope)return t;
+    const grant=await ownerCustomerTest.review({allowExpired:true});
+    if((grant.testRunId||null)!==(m.details.customer.testRunId||null))return t;
+    const expired=Date.parse(m.expiresAt)<=clock()||!!grant.whatsappClosedAt;
+    const noSave=job.result?.submissionRecorded===false;
+    const terminal=m.state==='failed_before_submission'||m.state==='expired_unsubmitted'||
+      (!m.confirmedAt&&expired&&!['queued','running'].includes(job.status))||
+      (job.status==='blocked'&&((job.operation==='booking_prepare'&&noSave)||(job.operation==='owner_notifications'&&!m.confirmedAt)||((job.operation==='booking_reconcile'||job.operation==='booking_commit'&&expired)&&noSave&&(expired||(m.recoveryAttempt||0)>=1))));
+    if(!terminal)return t;
+    if(grant.rootProposalId&&grant.rootProposalId!==t.id)return t;
+    if(!grant.rootProposalId){const newer=await storage.listAutonomyTasks(ownerId,{executionScope:SCOPE,limit:100});if(newer.some(x=>x.id!==t.id&&x.metadata.details?.customer?.id===m.details.customer.id&&(x.metadata.details.customer.testRunId||null)===(grant.testRunId||null)&&Date.parse(x.createdAt)>Date.parse(t.createdAt)&&['preparing','awaiting_confirmation','submitted','verified'].includes(x.metadata.state)))return t;}
+    if(!['failed_before_submission','expired_unsubmitted'].includes(m.state)||(noSave&&job.operation==='booking_reconcile'&&m.noSubmissionJobId!==job.id))t=await patch(t,{state:m.confirmedAt?'failed_before_submission':'expired_unsubmitted',noSubmissionJobId:noSave?job.id:null});
+    const previous=t.metadata.restorationJobId?await operations.result(t.metadata.restorationJobId):null;
+    if(!previous||previous.status==='blocked'&&(t.metadata.restorationRecoveryCount||0)<2&&clock()-Date.parse(previous.completedAt||previous.createdAt)>=30000){
+      const restored=await operations.notifications(await ownerCustomerTest.notificationScope('restore'),{requestId:t.id+':failed-restore'+(previous?':'+previous.id:'')});
+      t=await patch(t,{restorationJobId:restored.id,restorationRecoveryCount:previous?(t.metadata.restorationRecoveryCount||0)+1:0});
+    }
+    return t;
+  }
+  async function current(t,p){
+    if(!t.metadata.jobId)return t;let job=await operations.result(t.metadata.jobId,p),m=t.metadata;
+    if(m.state==='preparing'&&job.operation==='owner_notifications'&&job.result?.state==='notifications_verified'){
+      const grant=await ownerCustomerTest.review({allowExpired:true});if(grant.whatsappClosedAt||Date.parse(grant.expiresAt)<=clock()||Date.parse(m.expiresAt)<=clock())return restoreFailedCreate(t,job);
+      if(job.result.emailEnabled!==true||job.result.textEnabled!==false||job.result.whatsappEnabled!==false||!job.result.restorePending)throw fail('notification_setup_not_verified');
+      const next=await operations.enqueueBooking({operation:'booking_prepare',request:{proposalId:t.id,action:m.action,details:m.details,original:m.original,testOnly:true},requestId:t.id+':prepare'},p);
+      t=await patch(t,{notificationSetupJobId:job.id,jobId:next.id});job=next;
+    }
+    if(job.result?.state==='booking_prepared'&&t.metadata.state==='preparing')t=await patch(t,{state:'awaiting_confirmation',providerEvidence:job.result,expiresAt:new Date(clock()+10*60000).toISOString()});
+    if(job.result?.state==='booking_verified'&&(t.metadata.state!=='verified'||t.metadata.receipt?.observedAt!==job.result.observedAt))t=await patch(t,{state:'verified',receipt:job.result});
+    t=await restoreFailedCreate(t,job);return recordCustomerReceipt(t);
+  }
   return {
+    async maintenance(){
+      if(!ownerCustomerTest?.review)return;
+      const grant=await ownerCustomerTest.review({allowExpired:true}).catch(()=>null);if(!grant?.configured)return;
+      const tasks=await storage.listAutonomyTasks(ownerId,{executionScope:SCOPE,limit:100});
+      for(const t of tasks){if(!scoped(t)||!t.metadata.details?.customer||(t.metadata.details.customer.testRunId||null)!==(grant.testRunId||null))continue;
+        try{await current(t,{kind:'owner_preview'});}catch(e){if(e.code!=='booking_proposal_changed')throw e;}
+      }
+    },
     async prepare(input,principal={kind:'owner_preview'}) {
       const who=bookingPrincipal(principal),status=await operations.status();
       if(status.paused)throw fail('booking_paused');
@@ -58,7 +97,7 @@ export function createFreshaBookingWorkflow({storage,ownerId,operations,ownerCus
       const id='fresha_proposal_'+hash([who,input.requestId]).slice(0,40),old=await get(id);
       if(old){if(!scoped(old)||old.metadata.principal!==who||hash(old.metadata.details)!==hash(details)||old.metadata.action!==action)throw fail('duplicate_request_conflict');return view(await current(old,principal));}
       const t=await store(id,{principal:who,action,details,original,rootId,testOnly:true,state:'preparing',expiresAt:new Date(clock()+10*60000).toISOString()});
-      const job=await operations.enqueueBooking({operation:'booking_prepare',request:{proposalId:id,action,details,original,testOnly:true},requestId:id+':prepare'},principal);
+      const job=details.customer?await operations.notifications(await ownerCustomerTest.notificationScope('suppress'),{requestId:id+':notification-setup'}):await operations.enqueueBooking({operation:'booking_prepare',request:{proposalId:id,action,details,original,testOnly:true},requestId:id+':prepare'},principal);
       return view(await patch(t,{jobId:job.id}));
     },
     async latestCustomerReceipt(appointmentId){if(!ownerCustomerTest)return null;const g=await ownerCustomerTest.review();if(!g.configured||g.appointmentId!==appointmentId||!g.currentProposalId)return null;const t=await owned(g.currentProposalId,{kind:"owner_preview"});return t.metadata.receipt||null;},
@@ -95,7 +134,7 @@ export function createFreshaBookingWorkflow({storage,ownerId,operations,ownerCus
       t=await patch(t,{jobId:job.id});return view(t);
     },
     async reconcile(id,principal={kind:'owner_preview'}) {
-      const t=await owned(id,principal);if(!['submitted','verified'].includes(t.metadata.state))throw fail('no_submitted_booking_to_reconcile');
+      const t=await owned(id,principal);if(!['submitted','verified','failed_before_submission'].includes(t.metadata.state))throw fail('no_submitted_booking_to_reconcile');
       const job=await operations.enqueueBooking({operation:'booking_reconcile',request:{proposalId:t.id,action:t.metadata.action,details:t.metadata.details,original:t.metadata.original,testOnly:true},requestId:t.id+':reconcile:'+randomUUID()},principal);
       return view(await patch(t,{jobId:job.id}));
     },
@@ -106,11 +145,11 @@ export function createFreshaBookingWorkflow({storage,ownerId,operations,ownerCus
       if(['queued','running'].includes(job.status))return this.review(id,principal);
       // One bounded recovery under the same recent exact consent. Any uncertain
       // Save/Apply is read back first; only proven no-submission allows a retry.
-      if(clock()-Date.parse(m.confirmedAt)>15*60000)return this.review(id,principal);
       if(job.operation==='booking_commit'&&job.status==='blocked'){
         const read=await operations.enqueueBooking({operation:'booking_reconcile',request:{proposalId:t.id,action:m.action,details:m.details,original:m.original,testOnly:true},requestId:t.id+':auto-reconcile:'+job.id},principal);
         await patch(t,{jobId:read.id});return this.review(id,principal);
       }
+      if(Date.parse(m.expiresAt)<=clock())return this.review(id,principal);
       if(job.operation==='booking_reconcile'&&job.result?.reason==='no_provider_submission_recorded'&&job.result.submissionRecorded===false&&(m.recoveryAttempt||0)<1){await this.recoverBeforeSubmission(id,principal);return this.review(id,principal);}
       if(job.operation==='booking_prepare'&&job.id===m.recoveryPrepareJobId&&job.result?.state==='booking_prepared'){await this.recoverBeforeSubmission(id,principal);return this.review(id,principal);}
       return this.review(id,principal);
@@ -119,6 +158,7 @@ export function createFreshaBookingWorkflow({storage,ownerId,operations,ownerCus
       let t=await current(await owned(id,principal),principal),m=t.metadata;
       if(bookingPrincipal(principal)!=='owner_preview'||m.state!=='submitted'||!m.confirmedAt||m.confirmation!==hash({id:t.id,action:m.action,details:m.details}))throw fail('confirmed_booking_recovery_required');
       if(m.details.customer){await ownerCustomerTest.assertActive(m.details.customer);await ownerCustomerTest.assertAllowed(m.details,m.action);}
+      if(Date.parse(m.expiresAt)<=clock())throw fail('fresh_provider_proposal_required');
       if(m.recoveryCommitJobId&&m.jobId===m.recoveryCommitJobId)return this.review(id,principal);
       const job=await operations.result(m.jobId,principal);
       if(!m.recoveryPrepareJobId||job.operation==='booking_reconcile'){
@@ -135,7 +175,7 @@ export function createFreshaBookingWorkflow({storage,ownerId,operations,ownerCus
       // Persist the renewed execution lease once; keep the customer's original
       // confirmation and exact proposal. Deterministic job + disk journal fence
       // duplicate calls and crashes. Availability is checked again before Save.
-      if(!m.recoveryExpiresAt){t=await patch(t,{recoveryExpiresAt:new Date(clock()+600000).toISOString()});m=t.metadata;}
+      if(!m.recoveryExpiresAt){t=await patch(t,{recoveryExpiresAt:m.expiresAt});m=t.metadata;}
       const commit=await operations.enqueueBooking({operation:'booking_commit',request:{proposalId:t.id,action:m.action,details:m.details,original:m.original,testOnly:true,authority:await authority(m,m.recoveryExpiresAt)},requestId:t.id+':confirmed-recovery:'+(m.recoveryAttempt||1)+':commit'},principal);
       return view(await patch(t,{jobId:commit.id,recoveryCommitJobId:commit.id}));
     },

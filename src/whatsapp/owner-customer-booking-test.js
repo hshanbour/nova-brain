@@ -33,6 +33,7 @@ export function createOwnerCustomerBookingTest({storage,ownerId,config,binding,c
  async function samePreparation(p,requestId,previousProposalId){return workflow.prepare({testOnly:true,ownerCustomerTest:true,bookingAction:p.action,previousProposalId:previousProposalId||null,...p.details,requestId});}
  return{
  async tick(){
+  await workflow.maintenance?.();
   const g=await binding.review().catch(()=>({configured:false}));if(!g.configured||!g.whatsappStartedAt||Date.parse(g.whatsappExpiresAt)<=clock())return{worked:false,reason:'owner_customer_test_held'};
   if(g.currentProposalId)await workflow.review(g.currentProposalId);
   const stateId=g.testRunId?STATE+'_'+g.testRunId:STATE;let state=await storage.getAutonomyTask(stateId,ownerId);if(state){const update=await outcomes.tick(state.metadata,g);if(update.worked)return update;}
