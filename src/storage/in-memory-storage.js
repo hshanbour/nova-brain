@@ -682,6 +682,7 @@ export function createInMemoryStorage({ clock = () => new Date() } = {}) {
         updatedAt: timestamp,
         completedAt: null,
       };
+      if(autonomyTasks.has(task.id))throw Object.assign(new Error("duplicate autonomy task"),{code:"23505"});
       autonomyTasks.set(task.id, task);
       return copy(task);
     },

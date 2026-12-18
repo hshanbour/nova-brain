@@ -15,7 +15,7 @@ async function setup(jsonb=false){
  let now=Date.parse('2026-12-04T20:00:00Z');const clock=()=>now,base=createInMemoryStorage({clock:()=>new Date(now)}),storage=jsonb?{...base,getAutonomyTask:async(...a)=>{const r=await base.getAutonomyTask(...a);return r?.metadata?.interactive?{...r,metadata:{...r.metadata,interactive:reorder(r.metadata.interactive)}}:r;}}:base;await storage.initialize({owner:{id:owner},projects:[{id:'sharp-cuts-web',name:'Synthetic'}]});
  const config={sharpCutsWhatsApp:{configured:true,receiveEnabled:true,executionEnabled:false,sendEnabled:false,provider:'gupshup_coexistence',mode:'draft_only',number:'+441582510565',appId:'test-app',appName:'Test',phoneNumberId:'test-phone',webhookToken:'test-token',identityKeyBytes:randomBytes(32),apiKey:'not-real',testRecipients:[]}};
  const incoming=createSharpCutsWhatsAppCoexistenceService({config,storage,ownerId:owner,novaTurn:async()=>{throw Error('ordinary queue must stay held');}});
- async function receive(id,body,{from=number,button=null,buttonType='interactive',timestamp=String(Math.floor(now/1000))}={}){await incoming.receive({gs_app_id:'test-app',entry:[{changes:[{field:'messages',value:{messaging_product:'whatsapp',metadata:{phone_number_id:'test-phone'},messages:[{id,from,timestamp,...(button!==null?(buttonType==='button'?{type:'button',button:{payload:button,text:body}}:{type:'interactive',interactive:{button_reply:{id:button,title:body}}}):{type:'text',text:{body}})}]}}]}]},'Bearer test-token');}
+ async function receive(id,body,{from=number,button=null,buttonType='interactive',replyTo=null,timestamp=String(Math.floor(now/1000))}={}){await incoming.receive({gs_app_id:'test-app',entry:[{changes:[{field:'messages',value:{messaging_product:'whatsapp',metadata:{phone_number_id:'test-phone'},messages:[{id,from,timestamp,...(replyTo?{context:{id:replyTo}}:{}),...(button!==null?(buttonType==='button'?{type:'button',button:{payload:button,text:body}}:{type:'interactive',interactive:{button_reply:{id:button,title:body}}}):{type:'text',text:{body}})}]}}]}]},'Bearer test-token');}
  await receive('old-owner-message','Old historical message');now+=1000;
  const binding=createOwnerCustomerTest({storage,ownerId:owner,clock});await binding.configure({confirmation:'VERIFIED_EXISTING_OWNER_CUSTOMER_ONLY',customerId:'99001122',name:'Synthetic Owner',email:'owner@example.test',mobile:'+447700900099',whatsapp:'+'+number,notificationsApproved:true});await binding.activateWhatsApp();now+=1000;await receive('other-customer-message','Other customer',{from:'447700900002'});
  const operations=createFreshaOperations({storage,ownerId:owner,clock}),workflow=createFreshaBookingWorkflow({storage,ownerId:owner,operations,ownerCustomerTest:binding,clock});
@@ -158,4 +158,23 @@ test('fresh cancellation request after expired pending offer uses the verified a
 });
 test('a button batched with newer details cannot approve either offer',async()=>{
  const f=await setup(),p=await offer(f);f.advance();await f.receive('mixed-button','Confirm',{button:wrapped(p)});f.advance(100);await f.receive('mixed-detail','12:30 pm');f.advance();await f.service.tick();const prep=await f.finish();assert.equal(prep.operation,'booking_prepare');assert.equal(prep.request.details.time,'12:30 pm');assert.equal((await f.binding.review()).rootProposalId,null);
+});
+
+
+test('Dec 18 incident: old creation failure cannot report a newer cancellation',async()=>{
+ const f=await setup();f.operations.notifications=undefined;await offer(f);f.advance();await f.receive('incident-create','Confirm');f.advance();await f.service.tick();await f.finish();await f.service.tick();
+ const old=await f.storage.getAutonomyTask('owner_customer_wa_turn_'+H('incident-create'),owner);
+ await f.storage.updateAutonomyTask(old.id,owner,{metadata:{...old.metadata,needsReview:true,reply:'Sorry, I haven’t been able to confirm your booking yet.'}},old.stateVersion);
+ f.model.generate=async()=>({message:JSON.stringify({intent:'cancel',reply:'Checking',date:'',time:'',service:'',barber:'',clearFields:[]})});
+ f.advance();await f.receive('incident-cancel','Cancel my booking');f.advance();await f.service.tick();await f.finish();await f.service.tick();
+ f.advance();await f.receive('incident-button','Confirm cancellation',{button:wrapped(f.sent.at(-1)),buttonType:'button'});f.advance();await f.service.tick();await f.finish();await f.service.tick();
+ assert.equal(f.sent.filter(x=>x.text?.startsWith('Your cancellation is confirmed')).length,1);
+ const state=await f.service.status(),g=await f.binding.review();let calls=0;
+ for(let i=0;i<3;i++){const restarted=createOwnerBookingOutcomeNotifier({storage:f.storage,ownerId:owner,binding:f.binding,workflow:f.workflow,config:f.config,clock:f.clock,fetchImpl:async()=>{calls++;throw Error('must not send');}});await restarted.tick(state,g);}
+ assert.equal(calls,0);assert.equal((await f.operations.next(cloud)).worked,false);
+});
+
+test('quoted typed Confirm cannot approve a different newer offer',async()=>{
+ const f=await setup();await offer(f);f.advance();await f.receive('quoted-new-time','12:30 pm');f.advance();await f.service.tick();await f.finish();await f.service.tick();
+ f.advance();await f.receive('quoted-old-confirm','Confirm',{replyTo:'old-provider-offer-id'});f.advance();await f.service.tick();const j=await f.operations.next(cloud);assert.equal(j.operation,'booking_prepare');assert.equal((await f.binding.review()).rootProposalId,null);
 });

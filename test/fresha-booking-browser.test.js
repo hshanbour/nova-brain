@@ -133,3 +133,17 @@ for(const changed of ['none','details','conflict','unavailable'])test('prepared 
 });
 
 
+
+
+for(const cancelled of [false,true])test('post-Apply reconciliation never writes and verifies original state: cancelled='+cancelled,async()=>{
+ const root=await mkdtemp(join(tmpdir(),'nova-booking-browser-'));let pages=0,writes=0;
+ const original={...q.details,durationMinutes:25,appointmentId:'12345',proposalId:'fresha_proposal_'+'b'.repeat(40),cancelled:false};
+ const request={...q,action:'reschedule',details:{...q.details,durationMinutes:25,...(!cancelled?{time:'5:00 pm',start:'2026-12-04T17:00:00Z'}:{})},...(!cancelled?{original}:{})};
+ const url='https://partners.fresha.com/calendar/drawer/view-appointment/98765?location_id=139805&focusedBookingId=12345';
+ const control=name=>({first(){return this;},async waitFor(){},async isVisible(){return cancelled&&name==='Cancelled';},async click(){writes++;throw Error('no writes permitted');}});
+ const dialog={filter(){return this;},first(){return this;},async count(){return 1;},async waitFor(){},getByText:n=>control(n),async innerText(){return 'Haircut\n4:00 pm • 25m • Hamood\nor leave empty for walk-ins';},getByRole(role,{name}={}){return role==='checkbox'?{async count(){return 0;}}:control(name);},async ariaSnapshot(){return '';}};
+ const context={async newPage(){pages++;let current='';return{async bringToFront(){},setDefaultTimeout(){},async goto(u){current=u;},url:()=>current,getByText:n=>control(n),getByRole:(role,{name}={})=>role==='dialog'?dialog:control(name),async close(){}};}};
+ try{await mkdir(join(root,'booking-journal'));await writeFile(join(root,'booking-journal',proposalId+'.json'),JSON.stringify({proposalId,attempted:true,appointmentId:'12345',detailUrl:url,fingerprint:bookingHash({action:request.action,details:request.details,original:request.original})}));const browser=createFreshaBookingBrowser({root,context,verifyBusiness:async()=>true});const result=await browser.run('booking_reconcile',request);
+ assert.equal(writes,0);assert.equal(result.state,cancelled?'uncertain':'booking_unchanged',JSON.stringify(result));if(cancelled)assert.equal(result.reason,'original_booking_cancelled');else{assert.equal(result.originalReceipt.time,original.time);assert.equal(result.appointmentId,original.appointmentId);assert.equal(pages,2);}
+ }finally{await cleanup(root);}
+});

@@ -1,3 +1,4 @@
+import {createBookingConfirmationDelivery,bookingConfirmationText} from './booking-confirmation-delivery.js';
 import {createOwnerBookingOutcomeNotifier} from './owner-booking-outcome.js';
 import {createHash,createHmac,randomUUID} from 'node:crypto';
 import {createSharpCutsWhatsAppCoexistenceService} from './sharp-cuts-coexistence.js';
@@ -9,6 +10,7 @@ const hash=s=>createHash('sha256').update(s).digest('hex'),PREFIX='whatsapp_shar
 const isConfirm=s=>/^\s*(?:confirm(?: cancellation)?|yes(?: please|,? book it)?|نعم|أكد|اكيد)\s*[.!]?\s*$/i.test(s);
 const isStop=s=>/^\s*(stop|unsubscribe|quit|end)\s*[.!]?\s*$/i.test(s);
 export function createOwnerCustomerBookingTest({storage,ownerId,config,binding,conversation,workflow,operations,clock=Date.now,fetchImpl=globalThis.fetch}){
+ const confirmations=createBookingConfirmationDelivery({storage,ownerId,binding,workflow,clock});
  const outcomes=createOwnerBookingOutcomeNotifier({storage,ownerId,binding,workflow,config,clock,fetchImpl});
  const stamp=()=>new Date(clock()).toISOString();
  async function patch(row,metadata){const r=await storage.updateAutonomyTask(row.id,ownerId,{metadata:{...row.metadata,...metadata}},row.stateVersion);if(!r)throw Error('customer_test_turn_conflict');return r;}
@@ -58,7 +60,7 @@ export function createOwnerCustomerBookingTest({storage,ownerId,config,binding,c
     const offer=state.metadata.offer,confirm=(button?.action==='confirm'||(!hasButton&&isConfirm(last)));
     const noNewDetails=rows.length===1;
     const sourceTime=Date.parse(interaction.providerSentAt||'');
-    const validOffer=offer&&p&&offer.proposalId===p.id&&offer.token===offerToken(p,offerScope)&&p.details.customer?.id===g.customer.id&&Date.parse(p.expiresAt)>clock()&&p.state==='awaiting_confirmation'&&sourceTime>=Math.floor(Date.parse(offer.sentAt)/1000)*1000;
+    const validOffer=offer&&p&&offer.proposalId===p.id&&offer.token===offerToken(p,offerScope)&&p.details.customer?.id===g.customer.id&&Date.parse(p.expiresAt)>clock()&&p.state==='awaiting_confirmation'&&(hasButton||!interaction.replyTo||interaction.replyTo===offer.providerMessageId)&&sourceTime>=Math.floor(Date.parse(offer.sentAt)/1000)*1000;
     if(hasButton&&noNewDetails&&(!button||!validOffer||button.token!==offer.token)){
      // A provider button is never typed approval, even if its visible title is Confirm.
      response={message:'That button is no longer valid. Please use the latest appointment offer, or tell me what you would like to do.',plan:{intent:'enquiry'}};
@@ -129,7 +131,7 @@ export function createOwnerCustomerBookingTest({storage,ownerId,config,binding,c
      reply=unconfirmedBookingMessage(q.action);
      task=await patch(task,{needsReview:true,operatorDiagnostic:{proposalId:q.id,jobId:q.job.id,reason:q.job.result?.reason||q.job.reason||'booking_result_unverified',submissionRecorded:q.job.result?.submissionRecorded??null,at:stamp()}});
     }
-    else if(q.receipt){const a=q.receipt;reply=`${a.cancelled?'Your cancellation is confirmed':'Your appointment is confirmed'} — ${a.service.trim()} with ${a.barber}, ${a.date} at ${a.time}. Reference: ${a.bookingReference||a.appointmentId}.`;}
+    else if(q.receipt){reply=bookingConfirmationText(q.receipt);task=await patch(task,{verifiedProposalId:q.id});}
     else if(q.state==='awaiting_confirmation'&&Date.parse(q.expiresAt)>clock()){reply=customerOffer(q);interactive=confirmationButtons(q,offerScope);offer={proposalId:q.id,token:offerToken(q,offerScope),scope:offerScope,action:q.action,expiresAt:q.expiresAt};}
     else reply='That time check has expired. Nothing has been booked. Reply Continue and I’ll check your saved details again.';
     task=await patch(task,{timing:{...task.metadata.timing,availabilityQueueMs:q.job?.timing?.queueWaitMs??null,availabilityExecutionMs:q.job?.timing?.executionMs??null}});
@@ -140,7 +142,7 @@ export function createOwnerCustomerBookingTest({storage,ownerId,config,binding,c
   const batchIds=new Set(rows.map(x=>x.messageSid));const newer=(await held(g)).filter(x=>!batchIds.has(x.messageSid));
   if(newer.length&&!task.metadata.writeSubmitted){await patch(task,{state:'superseded',reason:'newer_customer_information'});return{worked:false,reason:'newer_customer_information'};}
   const reviewConversation='review_'+PREFIX+ref.slice(0,32),messageId='review-whatsapp-assistant-'+ref.slice(0,40);await storage.ensureConversation({id:reviewConversation,ownerId,title:'Owner customer test reply'});if(!await storage.getWhatsAppMessage({ownerId,conversationId:reviewConversation,messageId}))await storage.appendMessage({id:messageId,ownerId,conversationId:reviewConversation,role:'assistant',content:reply});
-  const settings=config.sharpCutsWhatsApp,service=createSharpCutsWhatsAppCoexistenceService({config:{...config,sharpCutsWhatsApp:{...settings,mode:'owner_test',executionEnabled:true,sendEnabled:true,testRecipients:[g.whatsapp]}},storage,ownerId,fetchImpl,clock,automationControls:{async allows(project,channel){const current=await binding.review();if(project!=='sharp-cuts-web'||channel!=='messaging'||Date.parse(current.whatsappExpiresAt)<=clock())return false;return task.metadata.writeSubmitted===true||(await held(current)).every(x=>batchIds.has(x.messageSid));}},novaTurn:async()=>{throw Error('Only the saved customer reply may be submitted.');}});
+  const settings=config.sharpCutsWhatsApp,service=createSharpCutsWhatsAppCoexistenceService({config:{...config,sharpCutsWhatsApp:{...settings,mode:'owner_test',executionEnabled:true,sendEnabled:true,testRecipients:[g.whatsapp]}},storage,ownerId,fetchImpl,clock,bookingConfirmationDelivery:confirmations.deliver,automationControls:{async allows(project,channel){const current=await binding.review();if(project!=='sharp-cuts-web'||channel!=='messaging'||Date.parse(current.whatsappExpiresAt)<=clock())return false;return task.metadata.writeSubmitted===true||(await held(current)).every(x=>batchIds.has(x.messageSid));}},novaTurn:async()=>{throw Error('Only the saved customer reply may be submitted.');}});
   const providerStarted=clock();const result=await service.processNext({workerId:'owner-customer-test',recordRef:ref,targetMessageSid:record.messageSid,approvedReplyHash:hash(reply.trim()),interactive,bookingReply:true});
   const timing={...task.metadata.timing,providerSubmitMs:clock()-providerStarted,totalToSubmissionMs:clock()-Date.parse(task.metadata.receivedAt||record.createdAt),deliveryMs:null};
   await patch(task,{state:result.sent?'submitted':'blocked',result,timing,submittedAt:stamp()});
