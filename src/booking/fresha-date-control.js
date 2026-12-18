@@ -8,7 +8,7 @@ export async function verifyFreshaAvailabilityDate(page,date,{select=false}={}){
  await tile.or(legacy).first().waitFor({timeout:12000});
  if(await legacy.isVisible())return;
  if(select&&await tile.getAttribute('aria-pressed')!=='true'){
-  await tile.click();
+  await tile.click({noWaitAfter:true});
   await page.getByRole('group',{name:'Select a date',exact:true}).locator(`button[data-qa="date-tile-${date}"][aria-pressed="true"]`).waitFor({timeout:12000});
  }
  if(await tile.getAttribute('aria-pressed')!=='true')throw Error('provider_selected_date_mismatch');
