@@ -9,12 +9,22 @@ const proposalId='fresha_proposal_'+'a'.repeat(40);
 for(const restored of [false,true])test('availability transition timeout requires observed destination and reopens restored service selection: '+restored,async()=>{
  const clicks=[];let ready=false;const service={or(){return this;},first(){return this;},async waitFor(){if(!ready)throw Error('missing destination');}};
  const completed={async isVisible(){return restored;},async click(){clicks.push('services');}};
- const page={url:()=> 'https://partners.fresha.com/calendar/drawer/new-appointment/?location_id=139805',getByRole(role,{name}){if(name==='Haircut and beard trim')return service;if(name==='Services , Completed')return completed;assert.equal(name,'View available times');return{async click(){clicks.push('view');ready=true;throw Object.assign(Error('click acknowledgement timeout'),{name:'TimeoutError'});}};}};
+ const page={url:()=> 'https://partners.fresha.com/calendar/drawer/new-appointment/?location_id=139805',getByRole(role,{name}){if(role==='group')return {or(){return this;},first(){return this;},async waitFor(){},async isVisible(){return false;}};if(name==='Haircut and beard trim')return service;if(name==='Services , Completed')return completed;assert.equal(name,'View available times');return{async click(){clicks.push('view');ready=true;throw Object.assign(Error('click acknowledgement timeout'),{name:'TimeoutError'});}};}};
  await openCustomerServicePicker(page,'Haircut and beard trim');assert.deepEqual(clicks,restored?['view','services']:['view']);
 });
 test('a timeout without the service destination cannot advance or repeat the click',async()=>{
  let clicks=0;const loc={or(){return this;},first(){return this;},async waitFor(){throw Error('no destination');},async click(){clicks++;throw Object.assign(Error('timeout'),{name:'TimeoutError'});}};
  await assert.rejects(openCustomerServicePicker({getByRole:()=>loc},'Haircut'),/no destination/);assert.equal(clicks,1);
+});
+for(const count of [1,2])test('restored service is cleared only in the single-service unsaved picker: '+count,async()=>{
+ const clicks=[];const loc={or(){return this;},first(){return this;},async waitFor(){},async isVisible(){return true;}};
+ const page={url:()=> 'https://partners.fresha.com/calendar/drawer/new-appointment/?location_id=139805',getByRole(role,{name}){
+  if(name==='View available times'||name==='Services , Completed')return {...loc,async click(){clicks.push(name);}};
+  if(name==='Add more services')return {...loc,getByRole(r,{name:n}){return {async count(){return count;},async isVisible(){return true;},async click(){clicks.push(n);}};}};
+  return loc;
+ }};
+ if(count===1){await openCustomerServicePicker(page,'Haircut and beard trim');assert.deepEqual(clicks,['View available times','Services , Completed','Remove','Add service']);}
+ else{await assert.rejects(openCustomerServicePicker(page,'Haircut and beard trim'),/ambiguous/);assert.deepEqual(clicks,['View available times','Services , Completed']);}
 });
 test('customer cancellation disables only the observed notification control and rejects unknown controls or charges',async()=>{
  const fixture=({count=1,matching=1,stuck=false,extra=''}={})=>{let checked=true;const notice={async count(){return matching;},async uncheck(){if(!stuck)checked=false;},async isChecked(){return checked;}};return{getByText(){return{async waitFor(){}};},getByRole(role,{name}={}){return name?notice:{async count(){return count;}};},async innerText(){return 'No fee will be charged\nSend a cancellation notification\nSend a message informing the client their appointment has been updated\n'+extra;},checked:()=>checked};};

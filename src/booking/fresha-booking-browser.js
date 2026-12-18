@@ -32,7 +32,20 @@ export async function openCustomerServicePicker(page,serviceName){
  catch(error){if(error.name!=='TimeoutError')throw error;await destination.waitFor({timeout:5000});}
  origin(page);
  await destination.waitFor({timeout:30000});
- if(await completed.isVisible())await completed.click({noWaitAfter:true});
+ if(await completed.isVisible()){
+  await completed.click({noWaitAfter:true});
+  const existing=page.getByRole('group',{name:'Add more services',exact:true});
+  await existing.or(page.getByRole('group',{name:'Select services',exact:true})).first().waitFor();
+  if(await existing.isVisible()){
+   // The observed restored form has exactly one service. Clear that unsaved
+   // selection; don't add the requested haircut on top of a stale service.
+   const remove=existing.getByRole('button',{name:'Remove',exact:true});
+   if(await remove.count()!==1)throw Error('restored_service_selection_ambiguous');
+   await remove.click({noWaitAfter:true});
+   const add=existing.getByRole('button',{name:'Add service',exact:true});
+   if(await add.isVisible())await add.click({noWaitAfter:true});
+  }
+ }
  await service.waitFor({timeout:30000});
 }
 const conflict=text=>/conflict|not available|overlap|double.book/i.test(text);
